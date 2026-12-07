@@ -37,7 +37,7 @@ import {
 } from '@/components/ui';
 import { publishStatusVariant } from './portalTypes';
 import { SocialPostImporterCard } from './SocialPostImporterCard';
-import type { ExtractedSocialPost } from '@/lib/socialPostExtractor';
+import type { CraftedSmartPost } from '@/lib/socialPostExtractor';
 
 const CONTENT_TYPES: Array<{ id: ContentType; ar: string; en: string }> = [
   { id: 'news', ar: 'خبر ميداني', en: 'News Update' },
@@ -231,7 +231,7 @@ export function PublishingStudioModule() {
   };
 
   const resolveOrCreateVideoFromExtracted = (
-    extracted: ExtractedSocialPost,
+    extracted: CraftedSmartPost,
   ): string | undefined => {
     if (!extracted.videoUrl) return undefined;
     const existing = videos.find(
@@ -264,9 +264,12 @@ export function PublishingStudioModule() {
     return vidRes.ok ? vidRes.data?.id : undefined;
   };
 
-  const handleApplyExtracted = (extracted: ExtractedSocialPost) => {
+  const handleApplyExtracted = (extracted: CraftedSmartPost) => {
     const linkedVideoId = resolveOrCreateVideoFromExtracted(extracted);
-    const nextType: ContentType = extracted.platform === 'website' ? 'news' : 'social';
+    const nextType: ContentType = extracted.suggestedType;
+    const nextCategory = CATEGORIES.includes(extracted.suggestedCategory)
+      ? extracted.suggestedCategory
+      : 'news';
     const nextSourceUrl = extracted.canonicalUrl || extracted.url;
     const nextYear = extracted.publishedAt
       ? extracted.publishedAt.slice(0, 4)
@@ -281,32 +284,27 @@ export function PublishingStudioModule() {
           ? [{ platform: extracted.platform, url: nextSourceUrl }, ...existingSocial]
           : existingSocial;
 
-      const mergedTags = Array.from(
-        new Set([
-          ...extracted.tags,
-          ...prev.tagsRaw
-            .split(/[,،]+/)
-            .map((t) => t.trim())
-            .filter(Boolean),
-        ]),
-      );
-
       return {
         ...prev,
         type: nextType,
+        category: nextCategory,
         platform: extracted.platform,
-        titleAr: extracted.titleAr || prev.titleAr || extracted.titleEn,
-        titleEn: extracted.titleEn || prev.titleEn || extracted.titleAr,
-        summaryAr: extracted.summaryAr || prev.summaryAr || extracted.summaryEn,
-        summaryEn: extracted.summaryEn || prev.summaryEn || extracted.summaryAr,
-        bodyAr: extracted.bodyAr || prev.bodyAr || extracted.summaryAr || extracted.bodyEn,
-        bodyEn: extracted.bodyEn || prev.bodyEn || extracted.summaryEn || extracted.bodyAr,
-        authorAr: extracted.author || prev.authorAr,
-        authorEn: extracted.author || prev.authorEn,
+        titleAr: extracted.titleAr || extracted.titleEn,
+        titleEn: extracted.titleEn || extracted.titleAr,
+        summaryAr: extracted.summaryAr || extracted.summaryEn,
+        summaryEn: extracted.summaryEn || extracted.summaryAr,
+        bodyAr: extracted.bodyAr || extracted.summaryAr || extracted.bodyEn,
+        bodyEn: extracted.bodyEn || extracted.summaryEn || extracted.bodyAr,
+        authorAr: extracted.suggestedAuthorAr || extracted.author || prev.authorAr,
+        authorEn: extracted.suggestedAuthorEn || extracted.author || prev.authorEn,
         imageUrl: extracted.imageUrl || prev.imageUrl,
         sourceUrl: nextSourceUrl,
         socialLinks: nextSocialLinks,
-        tagsRaw: mergedTags.join(', '),
+        tagsRaw: extracted.tags.join(', '),
+        programIds:
+          extracted.suggestedProgramIds.length > 0
+            ? extracted.suggestedProgramIds
+            : prev.programIds,
         year: nextYear,
         videoId: linkedVideoId || prev.videoId,
         publishedAt: editingPost ? prev.publishedAt : (extracted.publishedAt ?? prev.publishedAt),
@@ -320,7 +318,7 @@ export function PublishingStudioModule() {
     }
   };
 
-  const handleQuickPublishExtracted = (extracted: ExtractedSocialPost) => {
+  const handleQuickPublishExtracted = (extracted: CraftedSmartPost) => {
     const titleAr = extracted.titleAr.trim() || extracted.titleEn.trim() || extracted.title.trim();
     const titleEn = extracted.titleEn.trim() || extracted.titleAr.trim() || extracted.title.trim();
     if (!titleAr) {
@@ -338,7 +336,10 @@ export function PublishingStudioModule() {
     const summaryEn = extracted.summaryEn.trim() || extracted.summaryAr.trim() || titleEn;
     const bodyAr = extracted.bodyAr.trim() || summaryAr;
     const bodyEn = extracted.bodyEn.trim() || summaryEn;
-    const nextType: ContentType = extracted.platform === 'website' ? 'news' : 'social';
+    const nextType: ContentType = extracted.suggestedType;
+    const nextCategory = CATEGORIES.includes(extracted.suggestedCategory)
+      ? extracted.suggestedCategory
+      : 'news';
     const targetStatus: PublishStatus = canApprove ? 'published' : 'review';
     const parsedYear = extracted.publishedAt
       ? Number.parseInt(extracted.publishedAt.slice(0, 4), 10) || 2026
@@ -347,7 +348,7 @@ export function PublishingStudioModule() {
     const res = createPost({
       type: nextType,
       status: targetStatus,
-      category: 'news',
+      category: nextCategory,
       platform: extracted.platform,
       titleAr,
       titleEn,
@@ -355,8 +356,8 @@ export function PublishingStudioModule() {
       summaryEn,
       bodyAr,
       bodyEn,
-      authorAr: extracted.author || form.authorAr,
-      authorEn: extracted.author || form.authorEn,
+      authorAr: extracted.suggestedAuthorAr || extracted.author || form.authorAr,
+      authorEn: extracted.suggestedAuthorEn || extracted.author || form.authorEn,
       tags: extracted.tags,
       imageUrl: extracted.imageUrl ?? undefined,
       sourceUrl: nextSourceUrl,
@@ -364,6 +365,7 @@ export function PublishingStudioModule() {
         extracted.platform !== 'website'
           ? [{ platform: extracted.platform, url: nextSourceUrl }]
           : [],
+      programIds: extracted.suggestedProgramIds,
       year: parsedYear,
       videoId: linkedVideoId,
       publishedAt: extracted.publishedAt ?? undefined,
@@ -377,11 +379,11 @@ export function PublishingStudioModule() {
     toast.success(
       targetStatus === 'published'
         ? isAr
-          ? 'تم جلب ونشر المنشور مباشرة على الموقع العام!'
-          : 'Fetched & published live to the public website!'
+          ? 'تم توليد ونشر المنشور الذكي مباشرة على الموقع العام!'
+          : 'Smart post crafted & published live to the public website!'
         : isAr
-          ? 'تم جلب المنشور وإرساله للمراجعة التحريرية!'
-          : 'Fetched & submitted for editorial review!',
+          ? 'تم توليد المنشور الذكي وإرساله للمراجعة التحريرية!'
+          : 'Smart post crafted & submitted for editorial review!',
       isAr ? titleAr : titleEn,
     );
   };
@@ -593,9 +595,11 @@ export function PublishingStudioModule() {
             )}
           </div>
 
-          {/* Smart Social & Web Post Importer (SHAT Parity) */}
+          {/* Smart Auto-Crafting Editorial Post Importer */}
           {canCreate && (
             <SocialPostImporterCard
+              programs={programs}
+              autoFillOnExtract
               onApplyExtracted={handleApplyExtracted}
               onQuickPublish={handleQuickPublishExtracted}
               canQuickPublish={canApprove}

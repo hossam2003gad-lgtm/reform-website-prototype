@@ -22,7 +22,7 @@ import type {
   SocialLinkReference,
 } from '@/types/cms';
 import { SocialPostImporterCard } from '@/components/portal/SocialPostImporterCard';
-import type { ExtractedSocialPost } from '@/lib/socialPostExtractor';
+import type { CraftedSmartPost } from '@/lib/socialPostExtractor';
 
 export interface InlineEditButtonProps {
   labelAr: string;
@@ -78,12 +78,15 @@ export function InlinePageEditorBar() {
   const {
     currentUser,
     siteSettings,
+    programs,
+    videos,
     inlineEditMode,
     setInlineEditMode,
     hasCapability,
     hasAnyCapability,
     updateSiteSettings,
     createPost,
+    createVideo,
   } = usePlatform();
   const toast = useToast();
 
@@ -104,6 +107,7 @@ export function InlinePageEditorBar() {
 
   // Quick publish news draft state
   const [postType, setPostType] = useState<ContentType>('news');
+  const [postCategory, setPostCategory] = useState('news');
   const [postPlatform, setPostPlatform] = useState<ContentPlatform>('website');
   const [postTitleAr, setPostTitleAr] = useState('');
   const [postTitleEn, setPostTitleEn] = useState('');
@@ -111,10 +115,14 @@ export function InlinePageEditorBar() {
   const [postSummaryEn, setPostSummaryEn] = useState('');
   const [postBodyAr, setPostBodyAr] = useState('');
   const [postBodyEn, setPostBodyEn] = useState('');
+  const [postAuthorAr, setPostAuthorAr] = useState('');
+  const [postAuthorEn, setPostAuthorEn] = useState('');
   const [postImageUrl, setPostImageUrl] = useState('');
   const [postSourceUrl, setPostSourceUrl] = useState('');
   const [postSocialLinks, setPostSocialLinks] = useState<SocialLinkReference[]>([]);
   const [postTags, setPostTags] = useState<string[]>([]);
+  const [postProgramIds, setPostProgramIds] = useState<string[]>([]);
+  const [postVideoId, setPostVideoId] = useState('');
   const [postPublishedAt, setPostPublishedAt] = useState('');
 
   useEffect(() => {
@@ -138,6 +146,7 @@ export function InlinePageEditorBar() {
   const canEditBanner = hasCapability('settings.manage');
   const canQuickPublish = hasCapability('publishing.create');
   const canDirectPublish = hasCapability('publishing.approve');
+  const canManageVideos = hasCapability('media.manage');
   const isAr = locale === 'ar';
 
   const handleToggleEditMode = () => {
@@ -183,6 +192,7 @@ export function InlinePageEditorBar() {
 
   const resetQuickPostDraft = () => {
     setPostType('news');
+    setPostCategory('news');
     setPostPlatform('website');
     setPostTitleAr('');
     setPostTitleEn('');
@@ -190,33 +200,77 @@ export function InlinePageEditorBar() {
     setPostSummaryEn('');
     setPostBodyAr('');
     setPostBodyEn('');
+    setPostAuthorAr('');
+    setPostAuthorEn('');
     setPostImageUrl('');
     setPostSourceUrl('');
     setPostSocialLinks([]);
     setPostTags([]);
+    setPostProgramIds([]);
+    setPostVideoId('');
     setPostPublishedAt('');
   };
 
-  const handleApplyExtractedQuickPost = (extracted: ExtractedSocialPost) => {
+  const resolveOrCreateVideoFromCrafted = (extracted: CraftedSmartPost): string | undefined => {
+    if (!extracted.videoUrl) return undefined;
+    const existing = videos.find(
+      (v) =>
+        v.url === extracted.videoUrl ||
+        (extracted.embedUrl && v.embedUrl === extracted.embedUrl),
+    );
+    if (existing) return existing.id;
+    if (!canManageVideos) return undefined;
+
+    const vidRes = createVideo({
+      titleAr: extracted.titleAr || extracted.titleEn || extracted.title || 'فيديو REFORM',
+      titleEn: extracted.titleEn || extracted.titleAr || extracted.title || 'REFORM Video',
+      descriptionAr:
+        extracted.summaryAr ||
+        extracted.summaryEn ||
+        extracted.titleAr ||
+        'فيديو مستورد من الرابط',
+      descriptionEn:
+        extracted.summaryEn ||
+        extracted.summaryAr ||
+        extracted.titleEn ||
+        'Imported video from link',
+      category: 'documentary',
+      url: extracted.videoUrl,
+      sourceType: extracted.platform === 'youtube' ? 'youtube' : 'vimeo',
+      posterUrl: extracted.imageUrl ?? undefined,
+      placements: { mediaCenter: true },
+    });
+    return vidRes.ok ? vidRes.data?.id : undefined;
+  };
+
+  const handleApplyExtractedQuickPost = (extracted: CraftedSmartPost) => {
+    const linkedVideoId = resolveOrCreateVideoFromCrafted(extracted);
     const nextSourceUrl = extracted.canonicalUrl || extracted.url;
-    setPostType(extracted.platform === 'website' ? 'news' : 'social');
+    setPostType(extracted.suggestedType);
+    setPostCategory(extracted.suggestedCategory || 'news');
     setPostPlatform(extracted.platform);
-    setPostTitleAr((prev) => extracted.titleAr || prev || extracted.titleEn);
-    setPostTitleEn((prev) => extracted.titleEn || prev || extracted.titleAr);
-    setPostSummaryAr((prev) => extracted.summaryAr || prev || extracted.summaryEn);
-    setPostSummaryEn((prev) => extracted.summaryEn || prev || extracted.summaryAr);
-    setPostBodyAr((prev) => extracted.bodyAr || prev || extracted.summaryAr || extracted.bodyEn);
-    setPostBodyEn((prev) => extracted.bodyEn || prev || extracted.summaryEn || extracted.bodyAr);
+    setPostTitleAr(extracted.titleAr || extracted.titleEn);
+    setPostTitleEn(extracted.titleEn || extracted.titleAr);
+    setPostSummaryAr(extracted.summaryAr || extracted.summaryEn);
+    setPostSummaryEn(extracted.summaryEn || extracted.summaryAr);
+    setPostBodyAr(extracted.bodyAr || extracted.summaryAr || extracted.bodyEn);
+    setPostBodyEn(extracted.bodyEn || extracted.summaryEn || extracted.bodyAr);
+    setPostAuthorAr(extracted.suggestedAuthorAr || extracted.author || '');
+    setPostAuthorEn(extracted.suggestedAuthorEn || extracted.author || '');
     if (extracted.imageUrl) setPostImageUrl(extracted.imageUrl);
     setPostSourceUrl(nextSourceUrl);
-    if (extracted.platform !== 'website') {
-      setPostSocialLinks([{ platform: extracted.platform, url: nextSourceUrl }]);
-    }
-    if (extracted.tags.length > 0) setPostTags(extracted.tags);
+    setPostSocialLinks(
+      extracted.platform !== 'website'
+        ? [{ platform: extracted.platform, url: nextSourceUrl }]
+        : [],
+    );
+    setPostTags(extracted.tags);
+    setPostProgramIds(extracted.suggestedProgramIds);
+    if (linkedVideoId) setPostVideoId(linkedVideoId);
     if (extracted.publishedAt) setPostPublishedAt(extracted.publishedAt);
   };
 
-  const handleQuickPublishExtracted = (extracted: ExtractedSocialPost) => {
+  const handleQuickPublishExtracted = (extracted: CraftedSmartPost) => {
     const cleanTitleAr = extracted.titleAr.trim() || extracted.titleEn.trim() || extracted.title.trim();
     const cleanTitleEn = extracted.titleEn.trim() || extracted.titleAr.trim() || extracted.title.trim();
     if (!cleanTitleAr) {
@@ -228,6 +282,7 @@ export function InlinePageEditorBar() {
       return;
     }
 
+    const linkedVideoId = resolveOrCreateVideoFromCrafted(extracted);
     const nextSourceUrl = extracted.canonicalUrl || extracted.url;
     const cleanSummaryAr = extracted.summaryAr.trim() || extracted.summaryEn.trim() || cleanTitleAr;
     const cleanSummaryEn = extracted.summaryEn.trim() || extracted.summaryAr.trim() || cleanTitleEn;
@@ -235,11 +290,9 @@ export function InlinePageEditorBar() {
     const cleanBodyEn = extracted.bodyEn.trim() || cleanSummaryEn;
 
     const res = createPost({
-      type: extracted.platform === 'website' ? 'news' : 'social',
+      type: extracted.suggestedType,
       status: canDirectPublish ? 'published' : 'review',
-      category: 'field-update',
-      categoryLabelAr: extracted.platform === 'website' ? 'تغطية ميدانية' : 'تحديث اجتماعي',
-      categoryLabelEn: extracted.platform === 'website' ? 'Field Update' : 'Social Update',
+      category: extracted.suggestedCategory || 'news',
       platform: extracted.platform,
       titleAr: cleanTitleAr,
       titleEn: cleanTitleEn,
@@ -247,6 +300,8 @@ export function InlinePageEditorBar() {
       summaryEn: cleanSummaryEn,
       bodyAr: cleanBodyAr,
       bodyEn: cleanBodyEn,
+      authorAr: extracted.suggestedAuthorAr || extracted.author || undefined,
+      authorEn: extracted.suggestedAuthorEn || extracted.author || undefined,
       imageUrl: extracted.imageUrl ?? undefined,
       sourceUrl: nextSourceUrl,
       socialLinks:
@@ -254,6 +309,8 @@ export function InlinePageEditorBar() {
           ? [{ platform: extracted.platform, url: nextSourceUrl }]
           : [],
       tags: extracted.tags,
+      programIds: extracted.suggestedProgramIds,
+      videoId: linkedVideoId,
       publishedAt: extracted.publishedAt ?? undefined,
       year: extracted.publishedAt
         ? Number.parseInt(extracted.publishedAt.slice(0, 4), 10) || 2026
@@ -267,11 +324,11 @@ export function InlinePageEditorBar() {
       toast.success(
         res.data.status === 'published'
           ? isAr
-            ? 'تم جلب ونشر المنشور فوراً على الموقع!'
-            : 'Post imported & published live!'
+            ? 'تم توليد ونشر المنشور الذكي فوراً على الموقع!'
+            : 'Smart post crafted & published live!'
           : isAr
-            ? 'تم جلب المنشور وإرساله للمراجعة التحريرية.'
-            : 'Post imported & submitted for editorial review.',
+            ? 'تم توليد المنشور الذكي وإرساله للمراجعة التحريرية.'
+            : 'Smart post crafted & submitted for editorial review.',
       );
     } else {
       toast.error(
@@ -303,9 +360,7 @@ export function InlinePageEditorBar() {
     const res = createPost({
       type: postType,
       status: canDirectPublish ? 'published' : 'review',
-      category: 'field-update',
-      categoryLabelAr: postPlatform === 'website' ? 'تغطية ميدانية' : 'تحديث اجتماعي',
-      categoryLabelEn: postPlatform === 'website' ? 'Field Update' : 'Social Update',
+      category: postCategory || 'news',
       platform: postPlatform,
       titleAr: cleanTitleAr,
       titleEn: cleanTitleEn,
@@ -313,10 +368,14 @@ export function InlinePageEditorBar() {
       summaryEn: cleanSummaryEn,
       bodyAr: cleanBodyAr,
       bodyEn: cleanBodyEn,
+      authorAr: postAuthorAr.trim() || undefined,
+      authorEn: postAuthorEn.trim() || undefined,
       imageUrl: postImageUrl.trim() || undefined,
       sourceUrl: postSourceUrl.trim() || undefined,
       socialLinks: postSocialLinks,
       tags: postTags,
+      programIds: postProgramIds,
+      videoId: postVideoId || undefined,
       publishedAt: postPublishedAt.trim() || undefined,
       year: postPublishedAt
         ? Number.parseInt(postPublishedAt.slice(0, 4), 10) || 2026
@@ -667,6 +726,8 @@ export function InlinePageEditorBar() {
 
           <SocialPostImporterCard
             compact
+            programs={programs}
+            autoFillOnExtract
             onApplyExtracted={handleApplyExtractedQuickPost}
             onQuickPublish={handleQuickPublishExtracted}
             canQuickPublish={canDirectPublish}

@@ -35,7 +35,7 @@ import type {
 import { Badge, Modal, PortalHero, useToast } from '@/components/ui';
 import type { PortalSectionId } from '@/components/portal/portalTypes';
 import { SocialPostImporterCard } from '@/components/portal/SocialPostImporterCard';
-import type { ExtractedSocialPost } from '@/lib/socialPostExtractor';
+import type { CraftedSmartPost } from '@/lib/socialPostExtractor';
 
 export interface SimpleStaffHubModuleProps {
   onNavigateSection: (section: PortalSectionId) => void;
@@ -64,7 +64,7 @@ const ACCENT_THEMES: Array<{
 ];
 
 export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModuleProps) {
-  const { locale, localizePath } = useI18n();
+  const { locale, localizePath, tCategory } = useI18n();
   const isAr = locale === 'ar';
   const navigate = useNavigate();
   const toast = useToast();
@@ -73,6 +73,8 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
     siteSettings,
     aiSettings,
     posts,
+    programs,
+    videos,
     stories,
     submissions,
     knowledgeDocs,
@@ -83,14 +85,17 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
     updateSiteSettings,
     updateAiSettings,
     createPost,
+    createVideo,
     createStory,
   } = usePlatform();
 
   // 3-Step Publish News Wizard State
   const [newsModalOpen, setNewsModalOpen] = useState(false);
   const [newsStep, setNewsStep] = useState<1 | 2 | 3>(1);
+  const [lastCraftedPost, setLastCraftedPost] = useState<CraftedSmartPost | null>(null);
   const [newsForm, setNewsForm] = useState({
     type: 'news' as ContentType,
+    category: 'news',
     platform: 'website' as ContentPlatform,
     titleAr: '',
     titleEn: '',
@@ -102,6 +107,8 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
     sourceUrl: '',
     socialLinks: [] as SocialLinkReference[],
     tags: [] as string[],
+    programIds: [] as string[],
+    videoId: '',
     publishedAt: '',
     authorAr: '',
     authorEn: '',
@@ -166,8 +173,10 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
       return;
     }
     setNewsStep(1);
+    setLastCraftedPost(null);
     setNewsForm({
       type: 'news',
+      category: 'news',
       platform: 'website',
       titleAr: '',
       titleEn: '',
@@ -179,6 +188,8 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
       sourceUrl: '',
       socialLinks: [],
       tags: [],
+      programIds: [],
+      videoId: '',
       publishedAt: '',
       authorAr: '',
       authorEn: '',
@@ -188,32 +199,69 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
     setNewsModalOpen(true);
   };
 
-  const handleApplyExtractedToWizard = (extracted: ExtractedSocialPost) => {
+  const resolveOrCreateVideoFromCrafted = (extracted: CraftedSmartPost): string | undefined => {
+    if (!extracted.videoUrl) return undefined;
+    const existing = videos.find(
+      (v) =>
+        v.url === extracted.videoUrl ||
+        (extracted.embedUrl && v.embedUrl === extracted.embedUrl),
+    );
+    if (existing) return existing.id;
+    if (!canManageVideos) return undefined;
+
+    const vidRes = createVideo({
+      titleAr: extracted.titleAr || extracted.titleEn || extracted.title || 'فيديو REFORM',
+      titleEn: extracted.titleEn || extracted.titleAr || extracted.title || 'REFORM Video',
+      descriptionAr:
+        extracted.summaryAr ||
+        extracted.summaryEn ||
+        extracted.titleAr ||
+        'فيديو مستورد من الرابط',
+      descriptionEn:
+        extracted.summaryEn ||
+        extracted.summaryAr ||
+        extracted.titleEn ||
+        'Imported video from link',
+      category: 'documentary',
+      url: extracted.videoUrl,
+      sourceType: extracted.platform === 'youtube' ? 'youtube' : 'vimeo',
+      posterUrl: extracted.imageUrl ?? undefined,
+      placements: { mediaCenter: true },
+    });
+    return vidRes.ok ? vidRes.data?.id : undefined;
+  };
+
+  const handleApplyExtractedToWizard = (extracted: CraftedSmartPost) => {
+    const linkedVideoId = resolveOrCreateVideoFromCrafted(extracted);
     const nextSourceUrl = extracted.canonicalUrl || extracted.url;
+    setLastCraftedPost(extracted);
     setNewsForm((prev) => ({
       ...prev,
-      type: extracted.platform === 'website' ? 'news' : 'social',
+      type: extracted.suggestedType,
+      category: extracted.suggestedCategory || 'news',
       platform: extracted.platform,
-      titleAr: extracted.titleAr || prev.titleAr || extracted.titleEn,
-      titleEn: extracted.titleEn || prev.titleEn || extracted.titleAr,
-      summaryAr: extracted.summaryAr || prev.summaryAr || extracted.summaryEn,
-      summaryEn: extracted.summaryEn || prev.summaryEn || extracted.summaryAr,
-      bodyAr: extracted.bodyAr || prev.bodyAr || extracted.summaryAr || extracted.bodyEn,
-      bodyEn: extracted.bodyEn || prev.bodyEn || extracted.summaryEn || extracted.bodyAr,
+      titleAr: extracted.titleAr || extracted.titleEn,
+      titleEn: extracted.titleEn || extracted.titleAr,
+      summaryAr: extracted.summaryAr || extracted.summaryEn,
+      summaryEn: extracted.summaryEn || extracted.summaryAr,
+      bodyAr: extracted.bodyAr || extracted.summaryAr || extracted.bodyEn,
+      bodyEn: extracted.bodyEn || extracted.summaryEn || extracted.bodyAr,
       imageUrl: extracted.imageUrl || prev.imageUrl,
       sourceUrl: nextSourceUrl,
       socialLinks:
         extracted.platform !== 'website'
           ? [{ platform: extracted.platform, url: nextSourceUrl }]
-          : prev.socialLinks,
-      tags: extracted.tags.length > 0 ? extracted.tags : prev.tags,
+          : [],
+      tags: extracted.tags,
+      programIds: extracted.suggestedProgramIds,
+      videoId: linkedVideoId || prev.videoId,
       publishedAt: extracted.publishedAt || prev.publishedAt,
-      authorAr: extracted.author || prev.authorAr,
-      authorEn: extracted.author || prev.authorEn,
+      authorAr: extracted.suggestedAuthorAr || extracted.author || prev.authorAr,
+      authorEn: extracted.suggestedAuthorEn || extracted.author || prev.authorEn,
     }));
   };
 
-  const handleQuickPublishExtractedFromWizard = (extracted: ExtractedSocialPost) => {
+  const handleQuickPublishExtractedFromWizard = (extracted: CraftedSmartPost) => {
     const titleAr = extracted.titleAr.trim() || extracted.titleEn.trim() || extracted.title.trim();
     const titleEn = extracted.titleEn.trim() || extracted.titleAr.trim() || extracted.title.trim();
     if (!titleAr) {
@@ -225,6 +273,7 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
       return;
     }
 
+    const linkedVideoId = resolveOrCreateVideoFromCrafted(extracted);
     const nextSourceUrl = extracted.canonicalUrl || extracted.url;
     const summaryAr = extracted.summaryAr.trim() || extracted.summaryEn.trim() || titleAr;
     const summaryEn = extracted.summaryEn.trim() || extracted.summaryAr.trim() || titleEn;
@@ -235,11 +284,9 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
       : null;
 
     const res = createPost({
-      type: extracted.platform === 'website' ? 'news' : 'social',
+      type: extracted.suggestedType,
       status: canApprovePost ? 'published' : 'review',
-      category: 'news',
-      categoryLabelAr: extracted.platform === 'website' ? 'خبر مؤسسي' : 'تحديث اجتماعي',
-      categoryLabelEn: extracted.platform === 'website' ? 'Institutional News' : 'Social Update',
+      category: extracted.suggestedCategory || 'news',
       platform: extracted.platform,
       titleAr,
       titleEn,
@@ -247,8 +294,10 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
       summaryEn,
       bodyAr,
       bodyEn,
-      authorAr: extracted.author || currentUser?.nameAr || 'فريق التحرير — REFORM',
-      authorEn: extracted.author || currentUser?.nameEn || 'REFORM Editorial Team',
+      authorAr:
+        extracted.suggestedAuthorAr || extracted.author || currentUser?.nameAr || 'فريق التحرير — REFORM',
+      authorEn:
+        extracted.suggestedAuthorEn || extracted.author || currentUser?.nameEn || 'REFORM Editorial Team',
       imageUrl: cleanImage ?? undefined,
       sourceUrl: nextSourceUrl,
       socialLinks:
@@ -256,6 +305,8 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
           ? [{ platform: extracted.platform, url: nextSourceUrl }]
           : [],
       tags: extracted.tags,
+      programIds: extracted.suggestedProgramIds,
+      videoId: linkedVideoId,
       publishedAt: extracted.publishedAt ?? undefined,
       year: extracted.publishedAt
         ? Number.parseInt(extracted.publishedAt.slice(0, 4), 10) || 2026
@@ -269,14 +320,15 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
     }
 
     setNewsModalOpen(false);
+    setLastCraftedPost(null);
     toast.success(
       canApprovePost
         ? isAr
-          ? 'تم جلب ونشر المنشور على الموقع فوراً!'
-          : 'Post imported & published live!'
+          ? 'تم توليد ونشر المنشور الذكي على الموقع فوراً!'
+          : 'Smart post crafted & published live!'
         : isAr
-          ? 'تم جلب المنشور وإرساله للمراجعة التحريرية!'
-          : 'Post imported & submitted for review!',
+          ? 'تم توليد المنشور الذكي وإرساله للمراجعة التحريرية!'
+          : 'Smart post crafted & submitted for review!',
       isAr ? titleAr : titleEn,
     );
   };
@@ -310,9 +362,7 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
     const res = createPost({
       type: newsForm.type,
       status: newsForm.publishNow && canApprovePost ? 'published' : 'review',
-      category: newsForm.type === 'campaign' ? 'campaigns' : 'news',
-      categoryLabelAr: newsForm.type === 'campaign' ? 'حملة ميدانية' : 'خبر مؤسسي',
-      categoryLabelEn: newsForm.type === 'campaign' ? 'Field Campaign' : 'Institutional News',
+      category: newsForm.category || (newsForm.type === 'campaign' ? 'campaign' : 'news'),
       platform: newsForm.platform,
       titleAr,
       titleEn,
@@ -326,6 +376,8 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
       sourceUrl: newsForm.sourceUrl.trim() || undefined,
       socialLinks: newsForm.socialLinks,
       tags: newsForm.tags,
+      programIds: newsForm.programIds,
+      videoId: newsForm.videoId || undefined,
       publishedAt: newsForm.publishedAt.trim() || undefined,
       year: newsForm.publishedAt
         ? Number.parseInt(newsForm.publishedAt.slice(0, 4), 10) || 2026
@@ -952,10 +1004,33 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
             <div className="space-y-4">
               <SocialPostImporterCard
                 compact
+                programs={programs}
+                autoFillOnExtract
                 onApplyExtracted={handleApplyExtractedToWizard}
                 onQuickPublish={handleQuickPublishExtractedFromWizard}
                 canQuickPublish={canApprovePost}
               />
+
+              {lastCraftedPost && (
+                <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-olive-brand-border bg-olive-brand-soft/80 px-4 py-3">
+                  <div className="flex min-w-0 items-center gap-2 text-xs font-extrabold text-olive-brand-deep">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      {isAr
+                        ? 'تمت تعبئة جميع الحقول تلقائياً (العنوان، الملخص، النص الكامل باللغتين، التصنيف، الوسوم والبرامج)!'
+                        : 'All fields auto-filled (bilingual headline, summary, 3-paragraph story, category, tags & programs)!'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setNewsStep(3)}
+                    className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl bg-olive-brand px-3.5 text-xs font-extrabold text-white shadow-xs transition-colors hover:bg-olive-brand-deep"
+                  >
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{isAr ? 'معاينة ونشر فوري' : 'Review & Publish Now'}</span>
+                  </button>
+                </div>
+              )}
 
               <div>
                 <label className="mb-1.5 block text-xs font-extrabold text-ink">
@@ -1106,7 +1181,8 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
                 )}
                 <div className="p-4">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="amber">{newsForm.type}</Badge>
+                    <Badge variant="amber">{tCategory(newsForm.category)}</Badge>
+                    <Badge variant="neutral">{newsForm.type}</Badge>
                     <Badge variant="olive" dot>
                       {newsForm.publishNow && canApprovePost
                         ? isAr
@@ -1116,6 +1192,9 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
                           ? 'سيُرسل للمراجعة'
                           : 'Will Submit for Review'}
                     </Badge>
+                    {newsForm.publishedAt && (
+                      <Badge variant="neutral">{newsForm.publishedAt}</Badge>
+                    )}
                   </div>
                   <h4 className="mt-2.5 text-base font-extrabold text-ink">
                     {(isAr ? newsForm.titleAr : newsForm.titleEn) || newsForm.titleAr || newsForm.titleEn}
@@ -1126,6 +1205,22 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
                       newsForm.summaryEn ||
                       (isAr ? 'سيتم استخدام العنوان كملخص تلقائياً.' : 'Headline will be used as summary.')}
                   </p>
+                  {newsForm.programIds.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {newsForm.programIds.map((pid) => {
+                        const prog = programs.find((p) => p.id === pid);
+                        if (!prog) return null;
+                        return (
+                          <span
+                            key={pid}
+                            className="rounded-full border border-olive-brand-border bg-olive-brand-soft px-2.5 py-0.5 text-[10px] font-bold text-olive-brand-deep"
+                          >
+                            {isAr ? prog.titleAr : prog.titleEn}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
 
