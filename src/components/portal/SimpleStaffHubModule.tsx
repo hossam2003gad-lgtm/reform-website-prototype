@@ -15,6 +15,7 @@ import {
   Inbox,
   LayoutDashboard,
   Lightbulb,
+  Link2,
   Megaphone,
   MousePointerClick,
   Newspaper,
@@ -25,9 +26,16 @@ import {
 import { useI18n } from '@/i18n';
 import { usePlatform } from '@/context/PlatformContext';
 import { sanitizeMediaUrl } from '@/lib/mediaSanitizer';
-import type { ContentType, StoryAccentTheme } from '@/types/cms';
+import type {
+  ContentPlatform,
+  ContentType,
+  SocialLinkReference,
+  StoryAccentTheme,
+} from '@/types/cms';
 import { Badge, Modal, PortalHero, useToast } from '@/components/ui';
 import type { PortalSectionId } from '@/components/portal/portalTypes';
+import { SocialPostImporterCard } from '@/components/portal/SocialPostImporterCard';
+import type { ExtractedSocialPost } from '@/lib/socialPostExtractor';
 
 export interface SimpleStaffHubModuleProps {
   onNavigateSection: (section: PortalSectionId) => void;
@@ -83,6 +91,7 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
   const [newsStep, setNewsStep] = useState<1 | 2 | 3>(1);
   const [newsForm, setNewsForm] = useState({
     type: 'news' as ContentType,
+    platform: 'website' as ContentPlatform,
     titleAr: '',
     titleEn: '',
     summaryAr: '',
@@ -90,6 +99,12 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
     bodyAr: '',
     bodyEn: '',
     imageUrl: '',
+    sourceUrl: '',
+    socialLinks: [] as SocialLinkReference[],
+    tags: [] as string[],
+    publishedAt: '',
+    authorAr: '',
+    authorEn: '',
     publishNow: true,
     isFeatured: false,
   });
@@ -153,6 +168,7 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
     setNewsStep(1);
     setNewsForm({
       type: 'news',
+      platform: 'website',
       titleAr: '',
       titleEn: '',
       summaryAr: '',
@@ -160,10 +176,109 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
       bodyAr: '',
       bodyEn: '',
       imageUrl: '',
+      sourceUrl: '',
+      socialLinks: [],
+      tags: [],
+      publishedAt: '',
+      authorAr: '',
+      authorEn: '',
       publishNow: canApprovePost,
       isFeatured: false,
     });
     setNewsModalOpen(true);
+  };
+
+  const handleApplyExtractedToWizard = (extracted: ExtractedSocialPost) => {
+    const nextSourceUrl = extracted.canonicalUrl || extracted.url;
+    setNewsForm((prev) => ({
+      ...prev,
+      type: extracted.platform === 'website' ? 'news' : 'social',
+      platform: extracted.platform,
+      titleAr: extracted.titleAr || prev.titleAr || extracted.titleEn,
+      titleEn: extracted.titleEn || prev.titleEn || extracted.titleAr,
+      summaryAr: extracted.summaryAr || prev.summaryAr || extracted.summaryEn,
+      summaryEn: extracted.summaryEn || prev.summaryEn || extracted.summaryAr,
+      bodyAr: extracted.bodyAr || prev.bodyAr || extracted.summaryAr || extracted.bodyEn,
+      bodyEn: extracted.bodyEn || prev.bodyEn || extracted.summaryEn || extracted.bodyAr,
+      imageUrl: extracted.imageUrl || prev.imageUrl,
+      sourceUrl: nextSourceUrl,
+      socialLinks:
+        extracted.platform !== 'website'
+          ? [{ platform: extracted.platform, url: nextSourceUrl }]
+          : prev.socialLinks,
+      tags: extracted.tags.length > 0 ? extracted.tags : prev.tags,
+      publishedAt: extracted.publishedAt || prev.publishedAt,
+      authorAr: extracted.author || prev.authorAr,
+      authorEn: extracted.author || prev.authorEn,
+    }));
+  };
+
+  const handleQuickPublishExtractedFromWizard = (extracted: ExtractedSocialPost) => {
+    const titleAr = extracted.titleAr.trim() || extracted.titleEn.trim() || extracted.title.trim();
+    const titleEn = extracted.titleEn.trim() || extracted.titleAr.trim() || extracted.title.trim();
+    if (!titleAr) {
+      toast.warning(
+        isAr
+          ? 'اضغط «تعبئة النموذج» واكتب عنواناً قصيراً قبل النشر.'
+          : 'Click Apply to Composer and enter a short headline before publishing.',
+      );
+      return;
+    }
+
+    const nextSourceUrl = extracted.canonicalUrl || extracted.url;
+    const summaryAr = extracted.summaryAr.trim() || extracted.summaryEn.trim() || titleAr;
+    const summaryEn = extracted.summaryEn.trim() || extracted.summaryAr.trim() || titleEn;
+    const bodyAr = extracted.bodyAr.trim() || summaryAr;
+    const bodyEn = extracted.bodyEn.trim() || summaryEn;
+    const cleanImage = extracted.imageUrl
+      ? sanitizeMediaUrl(extracted.imageUrl, { allowRelative: false })
+      : null;
+
+    const res = createPost({
+      type: extracted.platform === 'website' ? 'news' : 'social',
+      status: canApprovePost ? 'published' : 'review',
+      category: 'news',
+      categoryLabelAr: extracted.platform === 'website' ? 'خبر مؤسسي' : 'تحديث اجتماعي',
+      categoryLabelEn: extracted.platform === 'website' ? 'Institutional News' : 'Social Update',
+      platform: extracted.platform,
+      titleAr,
+      titleEn,
+      summaryAr,
+      summaryEn,
+      bodyAr,
+      bodyEn,
+      authorAr: extracted.author || currentUser?.nameAr || 'فريق التحرير — REFORM',
+      authorEn: extracted.author || currentUser?.nameEn || 'REFORM Editorial Team',
+      imageUrl: cleanImage ?? undefined,
+      sourceUrl: nextSourceUrl,
+      socialLinks:
+        extracted.platform !== 'website'
+          ? [{ platform: extracted.platform, url: nextSourceUrl }]
+          : [],
+      tags: extracted.tags,
+      publishedAt: extracted.publishedAt ?? undefined,
+      year: extracted.publishedAt
+        ? Number.parseInt(extracted.publishedAt.slice(0, 4), 10) || 2026
+        : 2026,
+      isFeatured: false,
+    });
+
+    if (!res.ok) {
+      toast.error(isAr ? (res.errorAr ?? 'تعذر النشر') : (res.errorEn ?? 'Publish failed'));
+      return;
+    }
+
+    setNewsModalOpen(false);
+    toast.success(
+      canApprovePost
+        ? isAr
+          ? 'تم جلب ونشر المنشور على الموقع فوراً!'
+          : 'Post imported & published live!'
+        : isAr
+          ? 'تم جلب المنشور وإرساله للمراجعة التحريرية!'
+          : 'Post imported & submitted for review!',
+      isAr ? titleAr : titleEn,
+    );
   };
 
   const handlePublishQuickNews = () => {
@@ -198,16 +313,23 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
       category: newsForm.type === 'campaign' ? 'campaigns' : 'news',
       categoryLabelAr: newsForm.type === 'campaign' ? 'حملة ميدانية' : 'خبر مؤسسي',
       categoryLabelEn: newsForm.type === 'campaign' ? 'Field Campaign' : 'Institutional News',
-      platform: 'website',
+      platform: newsForm.platform,
       titleAr,
       titleEn,
       summaryAr,
       summaryEn,
       bodyAr,
       bodyEn,
-      authorAr: currentUser?.nameAr || 'فريق التحرير — REFORM',
-      authorEn: currentUser?.nameEn || 'REFORM Editorial Team',
+      authorAr: newsForm.authorAr || currentUser?.nameAr || 'فريق التحرير — REFORM',
+      authorEn: newsForm.authorEn || currentUser?.nameEn || 'REFORM Editorial Team',
       imageUrl: cleanImage ?? undefined,
+      sourceUrl: newsForm.sourceUrl.trim() || undefined,
+      socialLinks: newsForm.socialLinks,
+      tags: newsForm.tags,
+      publishedAt: newsForm.publishedAt.trim() || undefined,
+      year: newsForm.publishedAt
+        ? Number.parseInt(newsForm.publishedAt.slice(0, 4), 10) || 2026
+        : 2026,
       isFeatured: newsForm.isFeatured,
     });
 
@@ -376,8 +498,26 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
       onClick: handleLaunchClickToEdit,
     },
     {
-      id: 'quick-news',
+      id: 'import-social-link',
       stepNum: '02',
+      titleAr: 'جلب منشور من فيسبوك / يوتيوب / الموقع برابط واحد',
+      titleEn: 'Import Facebook / YouTube / Web Post in 1 Link',
+      descAr:
+        'الصق رابط أي منشور أو فيديو يوتيوب أو مقال من reform.ps ليجلب النظام العنوان والصورة والترجمة تلقائياً ثم انشر بنقرة.',
+      descEn:
+        'Paste any Facebook, Instagram, YouTube, LinkedIn, or reform.ps URL to auto-fetch title, cover image & bilingual text.',
+      ctaAr: 'جلب ونشر من رابط الآن',
+      ctaEn: 'Fetch & Publish from Link',
+      badge: isAr ? 'جلب تلقائي ذكي' : 'Smart Auto-Fetch',
+      icon: Link2,
+      accent: 'border-amber-brand/35 bg-gradient-to-br from-brand-tint via-surface to-surface hover:border-brand',
+      iconBg: 'bg-brand text-white shadow-gold-glow',
+      enabled: canCreatePost,
+      onClick: openNewsWizard,
+    },
+    {
+      id: 'quick-news',
+      stepNum: '03',
       titleAr: 'انشر خبراً أو منشوراً في 3 خطوات',
       titleEn: 'Publish News in 3 Simple Steps',
       descAr:
@@ -395,7 +535,7 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
     },
     {
       id: 'quick-story',
-      stepNum: '03',
+      stepNum: '04',
       titleAr: 'أضف قصة ميدانية سريعة',
       titleEn: 'Add Quick Field Story',
       descAr:
@@ -413,7 +553,7 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
     },
     {
       id: 'edit-menus',
-      stepNum: '04',
+      stepNum: '05',
       titleAr: 'عدّل القوائم المنسدلة',
       titleEn: 'Edit Dropdown Menus',
       descAr:
@@ -430,7 +570,7 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
     },
     {
       id: 'add-video',
-      stepNum: '05',
+      stepNum: '06',
       titleAr: 'أضف فيديو يوتيوب أو ملف وسائط',
       titleEn: 'Add YouTube Video or Media',
       descAr:
@@ -447,7 +587,7 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
     },
     {
       id: 'review-inbox',
-      stepNum: '06',
+      stepNum: '07',
       titleAr: 'تصفّح رسائل وطلبات الزوار',
       titleEn: 'Review Visitor Messages & Inbox',
       descAr:
@@ -465,7 +605,7 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
     },
     {
       id: 'visitor-analytics',
-      stepNum: '07',
+      stepNum: '08',
       titleAr: 'مراقبة الزوار والكوكيز',
       titleEn: 'Monitor Visitors & Cookies',
       descAr:
@@ -482,7 +622,7 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
     },
     {
       id: 'ai-files',
-      stepNum: '08',
+      stepNum: '09',
       titleAr: 'إدارة ملفات الشات بوت الذكي',
       titleEn: 'Manage AI Assistant Files',
       descAr:
@@ -810,6 +950,13 @@ export function SimpleStaffHubModule({ onNavigateSection }: SimpleStaffHubModule
 
           {newsStep === 1 && (
             <div className="space-y-4">
+              <SocialPostImporterCard
+                compact
+                onApplyExtracted={handleApplyExtractedToWizard}
+                onQuickPublish={handleQuickPublishExtractedFromWizard}
+                canQuickPublish={canApprovePost}
+              />
+
               <div>
                 <label className="mb-1.5 block text-xs font-extrabold text-ink">
                   {isAr ? 'نوع المنشور' : 'Post Type'}

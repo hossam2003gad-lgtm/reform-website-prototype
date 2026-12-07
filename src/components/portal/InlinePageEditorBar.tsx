@@ -15,7 +15,14 @@ import {
 import { Badge, Modal, useToast } from '@/components/ui';
 import { usePlatform } from '@/context/PlatformContext';
 import { useI18n } from '@/i18n/I18nContext';
-import type { AnnouncementTickerConfig } from '@/types/cms';
+import type {
+  AnnouncementTickerConfig,
+  ContentPlatform,
+  ContentType,
+  SocialLinkReference,
+} from '@/types/cms';
+import { SocialPostImporterCard } from '@/components/portal/SocialPostImporterCard';
+import type { ExtractedSocialPost } from '@/lib/socialPostExtractor';
 
 export interface InlineEditButtonProps {
   labelAr: string;
@@ -96,6 +103,8 @@ export function InlinePageEditorBar() {
   const [tickerCtaPath, setTickerCtaPath] = useState(siteSettings.ticker.ctaPath ?? '');
 
   // Quick publish news draft state
+  const [postType, setPostType] = useState<ContentType>('news');
+  const [postPlatform, setPostPlatform] = useState<ContentPlatform>('website');
   const [postTitleAr, setPostTitleAr] = useState('');
   const [postTitleEn, setPostTitleEn] = useState('');
   const [postSummaryAr, setPostSummaryAr] = useState('');
@@ -103,6 +112,10 @@ export function InlinePageEditorBar() {
   const [postBodyAr, setPostBodyAr] = useState('');
   const [postBodyEn, setPostBodyEn] = useState('');
   const [postImageUrl, setPostImageUrl] = useState('');
+  const [postSourceUrl, setPostSourceUrl] = useState('');
+  const [postSocialLinks, setPostSocialLinks] = useState<SocialLinkReference[]>([]);
+  const [postTags, setPostTags] = useState<string[]>([]);
+  const [postPublishedAt, setPostPublishedAt] = useState('');
 
   useEffect(() => {
     if (!bannerModalOpen) return;
@@ -168,6 +181,107 @@ export function InlinePageEditorBar() {
     }
   };
 
+  const resetQuickPostDraft = () => {
+    setPostType('news');
+    setPostPlatform('website');
+    setPostTitleAr('');
+    setPostTitleEn('');
+    setPostSummaryAr('');
+    setPostSummaryEn('');
+    setPostBodyAr('');
+    setPostBodyEn('');
+    setPostImageUrl('');
+    setPostSourceUrl('');
+    setPostSocialLinks([]);
+    setPostTags([]);
+    setPostPublishedAt('');
+  };
+
+  const handleApplyExtractedQuickPost = (extracted: ExtractedSocialPost) => {
+    const nextSourceUrl = extracted.canonicalUrl || extracted.url;
+    setPostType(extracted.platform === 'website' ? 'news' : 'social');
+    setPostPlatform(extracted.platform);
+    setPostTitleAr((prev) => extracted.titleAr || prev || extracted.titleEn);
+    setPostTitleEn((prev) => extracted.titleEn || prev || extracted.titleAr);
+    setPostSummaryAr((prev) => extracted.summaryAr || prev || extracted.summaryEn);
+    setPostSummaryEn((prev) => extracted.summaryEn || prev || extracted.summaryAr);
+    setPostBodyAr((prev) => extracted.bodyAr || prev || extracted.summaryAr || extracted.bodyEn);
+    setPostBodyEn((prev) => extracted.bodyEn || prev || extracted.summaryEn || extracted.bodyAr);
+    if (extracted.imageUrl) setPostImageUrl(extracted.imageUrl);
+    setPostSourceUrl(nextSourceUrl);
+    if (extracted.platform !== 'website') {
+      setPostSocialLinks([{ platform: extracted.platform, url: nextSourceUrl }]);
+    }
+    if (extracted.tags.length > 0) setPostTags(extracted.tags);
+    if (extracted.publishedAt) setPostPublishedAt(extracted.publishedAt);
+  };
+
+  const handleQuickPublishExtracted = (extracted: ExtractedSocialPost) => {
+    const cleanTitleAr = extracted.titleAr.trim() || extracted.titleEn.trim() || extracted.title.trim();
+    const cleanTitleEn = extracted.titleEn.trim() || extracted.titleAr.trim() || extracted.title.trim();
+    if (!cleanTitleAr) {
+      toast.warning(
+        isAr
+          ? 'اضغط «تعبئة النموذج» واكتب عنوان الخبر أولاً.'
+          : 'Click Apply to Composer and enter a headline first.',
+      );
+      return;
+    }
+
+    const nextSourceUrl = extracted.canonicalUrl || extracted.url;
+    const cleanSummaryAr = extracted.summaryAr.trim() || extracted.summaryEn.trim() || cleanTitleAr;
+    const cleanSummaryEn = extracted.summaryEn.trim() || extracted.summaryAr.trim() || cleanTitleEn;
+    const cleanBodyAr = extracted.bodyAr.trim() || cleanSummaryAr;
+    const cleanBodyEn = extracted.bodyEn.trim() || cleanSummaryEn;
+
+    const res = createPost({
+      type: extracted.platform === 'website' ? 'news' : 'social',
+      status: canDirectPublish ? 'published' : 'review',
+      category: 'field-update',
+      categoryLabelAr: extracted.platform === 'website' ? 'تغطية ميدانية' : 'تحديث اجتماعي',
+      categoryLabelEn: extracted.platform === 'website' ? 'Field Update' : 'Social Update',
+      platform: extracted.platform,
+      titleAr: cleanTitleAr,
+      titleEn: cleanTitleEn,
+      summaryAr: cleanSummaryAr,
+      summaryEn: cleanSummaryEn,
+      bodyAr: cleanBodyAr,
+      bodyEn: cleanBodyEn,
+      imageUrl: extracted.imageUrl ?? undefined,
+      sourceUrl: nextSourceUrl,
+      socialLinks:
+        extracted.platform !== 'website'
+          ? [{ platform: extracted.platform, url: nextSourceUrl }]
+          : [],
+      tags: extracted.tags,
+      publishedAt: extracted.publishedAt ?? undefined,
+      year: extracted.publishedAt
+        ? Number.parseInt(extracted.publishedAt.slice(0, 4), 10) || 2026
+        : 2026,
+      isFeatured: false,
+    });
+
+    if (res.ok && res.data) {
+      setQuickPostOpen(false);
+      resetQuickPostDraft();
+      toast.success(
+        res.data.status === 'published'
+          ? isAr
+            ? 'تم جلب ونشر المنشور فوراً على الموقع!'
+            : 'Post imported & published live!'
+          : isAr
+            ? 'تم جلب المنشور وإرساله للمراجعة التحريرية.'
+            : 'Post imported & submitted for editorial review.',
+      );
+    } else {
+      toast.error(
+        isAr
+          ? (res.errorAr ?? 'تعذر نشر المنشور حالياً.')
+          : (res.errorEn ?? 'Could not publish the post right now.'),
+      );
+    }
+  };
+
   const handleQuickPublish = (event: React.FormEvent) => {
     event.preventDefault();
     const cleanTitleAr = postTitleAr.trim() || postTitleEn.trim();
@@ -187,12 +301,12 @@ export function InlinePageEditorBar() {
     }
 
     const res = createPost({
-      type: 'news',
+      type: postType,
       status: canDirectPublish ? 'published' : 'review',
       category: 'field-update',
-      categoryLabelAr: 'تغطية ميدانية',
-      categoryLabelEn: 'Field Update',
-      platform: 'website',
+      categoryLabelAr: postPlatform === 'website' ? 'تغطية ميدانية' : 'تحديث اجتماعي',
+      categoryLabelEn: postPlatform === 'website' ? 'Field Update' : 'Social Update',
+      platform: postPlatform,
       titleAr: cleanTitleAr,
       titleEn: cleanTitleEn,
       summaryAr: cleanSummaryAr,
@@ -200,18 +314,19 @@ export function InlinePageEditorBar() {
       bodyAr: cleanBodyAr,
       bodyEn: cleanBodyEn,
       imageUrl: postImageUrl.trim() || undefined,
+      sourceUrl: postSourceUrl.trim() || undefined,
+      socialLinks: postSocialLinks,
+      tags: postTags,
+      publishedAt: postPublishedAt.trim() || undefined,
+      year: postPublishedAt
+        ? Number.parseInt(postPublishedAt.slice(0, 4), 10) || 2026
+        : 2026,
       isFeatured: false,
     });
 
     if (res.ok && res.data) {
       setQuickPostOpen(false);
-      setPostTitleAr('');
-      setPostTitleEn('');
-      setPostSummaryAr('');
-      setPostSummaryEn('');
-      setPostBodyAr('');
-      setPostBodyEn('');
-      setPostImageUrl('');
+      resetQuickPostDraft();
       toast.success(
         res.data.status === 'published'
           ? isAr
@@ -549,6 +664,13 @@ export function InlinePageEditorBar() {
                   : 'Will be routed automatically to the editorial desk for approval.'}
             </span>
           </div>
+
+          <SocialPostImporterCard
+            compact
+            onApplyExtracted={handleApplyExtractedQuickPost}
+            onQuickPublish={handleQuickPublishExtracted}
+            canQuickPublish={canDirectPublish}
+          />
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>

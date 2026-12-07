@@ -36,6 +36,8 @@ import {
   useToast,
 } from '@/components/ui';
 import { publishStatusVariant } from './portalTypes';
+import { SocialPostImporterCard } from './SocialPostImporterCard';
+import type { ExtractedSocialPost } from '@/lib/socialPostExtractor';
 
 const CONTENT_TYPES: Array<{ id: ContentType; ar: string; en: string }> = [
   { id: 'news', ar: 'خبر ميداني', en: 'News Update' },
@@ -90,6 +92,7 @@ interface PostFormState {
   year: string;
   programIds: string[];
   videoId: string;
+  publishedAt: string;
   scheduledFor: string;
   changeNote: string;
 }
@@ -115,6 +118,7 @@ const EMPTY_FORM: PostFormState = {
   year: '2026',
   programIds: [],
   videoId: '',
+  publishedAt: '',
   scheduledFor: '',
   changeNote: '',
 };
@@ -129,6 +133,7 @@ export function PublishingStudioModule() {
     videos,
     hasCapability,
     createPost,
+    createVideo,
     updatePost,
     transitionPostStatus,
     togglePostFeatured,
@@ -142,6 +147,7 @@ export function PublishingStudioModule() {
   const canApprove = hasCapability('publishing.approve');
   const canDelete = hasCapability('publishing.delete');
   const canPinHero = hasCapability('cms.hero');
+  const canManageVideos = hasCapability('media.manage');
 
   const [editingPost, setEditingPost] = useState<PublishingItem | null>(null);
   const [langTab, setLangTab] = useState<'ar' | 'en'>('ar');
@@ -213,6 +219,7 @@ export function PublishingStudioModule() {
       year: String(post.year),
       programIds: post.programIds ?? [],
       videoId: post.videoId ?? '',
+      publishedAt: post.publishedAt ?? '',
       scheduledFor: post.scheduledFor ?? '',
       changeNote: '',
     });
@@ -221,6 +228,162 @@ export function PublishingStudioModule() {
   const resetComposer = () => {
     setEditingPost(null);
     setForm(EMPTY_FORM);
+  };
+
+  const resolveOrCreateVideoFromExtracted = (
+    extracted: ExtractedSocialPost,
+  ): string | undefined => {
+    if (!extracted.videoUrl) return undefined;
+    const existing = videos.find(
+      (v) =>
+        v.url === extracted.videoUrl ||
+        (extracted.embedUrl && v.embedUrl === extracted.embedUrl),
+    );
+    if (existing) return existing.id;
+    if (!canManageVideos) return undefined;
+
+    const vidRes = createVideo({
+      titleAr: extracted.titleAr || extracted.titleEn || extracted.title || 'فيديو REFORM',
+      titleEn: extracted.titleEn || extracted.titleAr || extracted.title || 'REFORM Video',
+      descriptionAr:
+        extracted.summaryAr ||
+        extracted.summaryEn ||
+        extracted.titleAr ||
+        'فيديو مستورد من الرابط',
+      descriptionEn:
+        extracted.summaryEn ||
+        extracted.summaryAr ||
+        extracted.titleEn ||
+        'Imported video from link',
+      category: 'documentary',
+      url: extracted.videoUrl,
+      sourceType: extracted.platform === 'youtube' ? 'youtube' : 'vimeo',
+      posterUrl: extracted.imageUrl ?? undefined,
+      placements: { mediaCenter: true },
+    });
+    return vidRes.ok ? vidRes.data?.id : undefined;
+  };
+
+  const handleApplyExtracted = (extracted: ExtractedSocialPost) => {
+    const linkedVideoId = resolveOrCreateVideoFromExtracted(extracted);
+    const nextType: ContentType = extracted.platform === 'website' ? 'news' : 'social';
+    const nextSourceUrl = extracted.canonicalUrl || extracted.url;
+    const nextYear = extracted.publishedAt
+      ? extracted.publishedAt.slice(0, 4)
+      : form.year || '2026';
+
+    setForm((prev) => {
+      const existingSocial = prev.socialLinks.filter(
+        (s) => s.url.trim() && s.url.trim() !== nextSourceUrl,
+      );
+      const nextSocialLinks: SocialLinkReference[] =
+        extracted.platform !== 'website'
+          ? [{ platform: extracted.platform, url: nextSourceUrl }, ...existingSocial]
+          : existingSocial;
+
+      const mergedTags = Array.from(
+        new Set([
+          ...extracted.tags,
+          ...prev.tagsRaw
+            .split(/[,،]+/)
+            .map((t) => t.trim())
+            .filter(Boolean),
+        ]),
+      );
+
+      return {
+        ...prev,
+        type: nextType,
+        platform: extracted.platform,
+        titleAr: extracted.titleAr || prev.titleAr || extracted.titleEn,
+        titleEn: extracted.titleEn || prev.titleEn || extracted.titleAr,
+        summaryAr: extracted.summaryAr || prev.summaryAr || extracted.summaryEn,
+        summaryEn: extracted.summaryEn || prev.summaryEn || extracted.summaryAr,
+        bodyAr: extracted.bodyAr || prev.bodyAr || extracted.summaryAr || extracted.bodyEn,
+        bodyEn: extracted.bodyEn || prev.bodyEn || extracted.summaryEn || extracted.bodyAr,
+        authorAr: extracted.author || prev.authorAr,
+        authorEn: extracted.author || prev.authorEn,
+        imageUrl: extracted.imageUrl || prev.imageUrl,
+        sourceUrl: nextSourceUrl,
+        socialLinks: nextSocialLinks,
+        tagsRaw: mergedTags.join(', '),
+        year: nextYear,
+        videoId: linkedVideoId || prev.videoId,
+        publishedAt: editingPost ? prev.publishedAt : (extracted.publishedAt ?? prev.publishedAt),
+      };
+    });
+
+    if (extracted.titleAr && !extracted.titleEn) {
+      setLangTab('ar');
+    } else if (extracted.titleEn && !extracted.titleAr) {
+      setLangTab('en');
+    }
+  };
+
+  const handleQuickPublishExtracted = (extracted: ExtractedSocialPost) => {
+    const titleAr = extracted.titleAr.trim() || extracted.titleEn.trim() || extracted.title.trim();
+    const titleEn = extracted.titleEn.trim() || extracted.titleAr.trim() || extracted.title.trim();
+    if (!titleAr) {
+      toast.warning(
+        isAr
+          ? 'تعذر استخراج عنوان تلقائي — اضغط «تعبئة النموذج» واكتب العنوان يدوياً.'
+          : 'No headline extracted — click Apply to Composer to add a title manually.',
+      );
+      return;
+    }
+
+    const linkedVideoId = resolveOrCreateVideoFromExtracted(extracted);
+    const nextSourceUrl = extracted.canonicalUrl || extracted.url;
+    const summaryAr = extracted.summaryAr.trim() || extracted.summaryEn.trim() || titleAr;
+    const summaryEn = extracted.summaryEn.trim() || extracted.summaryAr.trim() || titleEn;
+    const bodyAr = extracted.bodyAr.trim() || summaryAr;
+    const bodyEn = extracted.bodyEn.trim() || summaryEn;
+    const nextType: ContentType = extracted.platform === 'website' ? 'news' : 'social';
+    const targetStatus: PublishStatus = canApprove ? 'published' : 'review';
+    const parsedYear = extracted.publishedAt
+      ? Number.parseInt(extracted.publishedAt.slice(0, 4), 10) || 2026
+      : 2026;
+
+    const res = createPost({
+      type: nextType,
+      status: targetStatus,
+      category: 'news',
+      platform: extracted.platform,
+      titleAr,
+      titleEn,
+      summaryAr,
+      summaryEn,
+      bodyAr,
+      bodyEn,
+      authorAr: extracted.author || form.authorAr,
+      authorEn: extracted.author || form.authorEn,
+      tags: extracted.tags,
+      imageUrl: extracted.imageUrl ?? undefined,
+      sourceUrl: nextSourceUrl,
+      socialLinks:
+        extracted.platform !== 'website'
+          ? [{ platform: extracted.platform, url: nextSourceUrl }]
+          : [],
+      year: parsedYear,
+      videoId: linkedVideoId,
+      publishedAt: extracted.publishedAt ?? undefined,
+    });
+
+    if (!res.ok) {
+      toast.error(isAr ? (res.errorAr ?? 'تعذر النشر') : (res.errorEn ?? 'Publish failed'));
+      return;
+    }
+
+    toast.success(
+      targetStatus === 'published'
+        ? isAr
+          ? 'تم جلب ونشر المنشور مباشرة على الموقع العام!'
+          : 'Fetched & published live to the public website!'
+        : isAr
+          ? 'تم جلب المنشور وإرساله للمراجعة التحريرية!'
+          : 'Fetched & submitted for editorial review!',
+      isAr ? titleAr : titleEn,
+    );
   };
 
   const toggleProgramSelection = (programId: string) => {
@@ -328,6 +491,7 @@ export function PublishingStudioModule() {
         year: parsedYear,
         programIds: form.programIds,
         videoId: form.videoId || undefined,
+        publishedAt: form.publishedAt.trim() || undefined,
         scheduledFor: targetStatus === 'scheduled' ? form.scheduledFor : undefined,
       });
       if (!res.ok) {
@@ -428,6 +592,15 @@ export function PublishingStudioModule() {
               </button>
             )}
           </div>
+
+          {/* Smart Social & Web Post Importer (SHAT Parity) */}
+          {canCreate && (
+            <SocialPostImporterCard
+              onApplyExtracted={handleApplyExtracted}
+              onQuickPublish={handleQuickPublishExtracted}
+              canQuickPublish={canApprove}
+            />
+          )}
 
           {/* Immutable publishedAt Lock Banner when editing */}
           {editingPost && (
@@ -693,6 +866,36 @@ export function PublishingStudioModule() {
                 className="w-full rounded-xl border border-border-strong bg-surface px-3 py-2 text-xs"
               />
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="pub-image" className="mb-1 block text-xs font-bold text-ink">
+                {isAr ? 'رابط صورة الغلاف (اختياري)' : 'Cover Image URL (Optional)'}
+              </label>
+              <input
+                id="pub-image"
+                dir="ltr"
+                value={form.imageUrl}
+                onChange={(e) => setForm((p) => ({ ...p, imageUrl: e.target.value }))}
+                placeholder="https://reform.ps/uploads/..."
+                className="w-full rounded-xl border border-border-strong bg-surface px-3 py-2 text-xs"
+              />
+            </div>
+            {!editingPost && (
+              <div>
+                <label htmlFor="pub-original-date" className="mb-1 block text-xs font-bold text-ink">
+                  {isAr ? 'تاريخ النشر الأصلي (يُحفظ ويُقفل)' : 'Original Published Date (Locked on Save)'}
+                </label>
+                <input
+                  id="pub-original-date"
+                  type="date"
+                  value={form.publishedAt}
+                  onChange={(e) => setForm((p) => ({ ...p, publishedAt: e.target.value }))}
+                  className="w-full rounded-xl border border-border-strong bg-surface px-3 py-1.5 text-xs"
+                />
+              </div>
+            )}
           </div>
 
           {/* Publication PDF fields */}
