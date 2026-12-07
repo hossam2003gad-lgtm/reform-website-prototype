@@ -1,0 +1,126 @@
+@import "tailwindcss";
+
+:root {
+  /* REFORM Official Institutional Palette + SHAT Refined Design Tokens */
+  --reform-amber-700: #b46908;
+  --reform-amber-600: #d9820b;
+  --reform-amber-500: #e89b14;
+  --reform-amber-400: #f5b335;
+  --reform-amber-200: #f8dfa4;
+  --reform-amber-100: #fef6e4;
+  --reform-amber-50: #fffaf0;
+
+  --reform-navy-950: #071526;
+  --reform-navy-900: #0c1e33;
+  --reform-navy-800: #132b47;
+  --reform-navy-700: #1c3f66;
+  --reform-navy-200: #cad7e6;
+  --reform-navy-100: #eaf0f7;
+  --reform-navy-50: #f4f7fb;
+
+  --reform-olive-700: #165742;
+  --reform-olive-600: #1e6b52;
+  --reform-olive-100: #e5f3ee;
+
+  --reform-canvas: #faf9f6;
+  --reform-surface: #ffffff;
+  --reform-surface-subtle: #f2f4f7;
+  --reform-border: #e2e7ed;
+  --reform-border-strong: #c7d1dc;
+
+  --reform-ink: #0c1e33;
+  --reform-ink-secondary: #2e3f52;
+  --reform-ink-muted: #526378;
+
+  --shadow-soft: 0 2px 10px -2px rgb(12 30 51 / 0.05), 0 1px 3px 0 rgb(12 30 51 / 0.03);
+  --shadow-card: 0 2px 6px 0 rgb(12 30 51 / 0.03), 0 8px 24px -6px rgb(12 30 51 / 0.07);
+  --shadow-card-hover: 0 16px 36px -8px rgb(12 30 51 / 0.13), 0 4px 12px -2px rgb(232 155 20 / 0.12);
+  --shadow-floating: 0 22px 48px -12px rgb(12 30 51 / 0.18), 0 8px 20px -4px rgb(12 30 51 / 0.08);
+}
+
+@theme inline {
+  --color-amber-brand: var(--reform-amber-500);
+  --color-amber-brand-deep: var(--reform-amber-700);
+  --color-amber-brand-soft: var(--reform-amber-100);
+  --color-navy-brand: var(--reform-navy-900);
+  --color-navy-brand-mid: var(--reform-navy-800);
+  --color-navy-brand-deep: var(--reform-navy-950);
+  --color-navy-brand-soft: var(--reform-navy-100);
+  --color-olive-brand: var(--reform-olive-600);
+  --color-olive-brand-soft: var(--reform-olive-100);
+  --color-canvas: var(--reform-canvas);
+  --color-surface: var(--reform-surface);
+  --color-surface-subtle: var(--reform-surface-subtle);
+  --color-border-subtle: var(--reform-border);
+  --color-border-strong: var(--reform-border-strong);
+  --color-ink: var(--reform-ink);
+  --color-ink-secondary: var(--reform-ink-secondary);
+  --color-ink-muted: var(--reform-ink-muted);
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--reform-canvas);
+  color: var(--reform-ink);
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+html[dir='rtl'] body {
+  font-family: 'Cairo', 'Tajawal', system-ui, -apple-system, sans-serif;
+}
+
+.shadow-soft {
+  box-shadow: var(--shadow-soft);
+}
+
+.shadow-card {
+  box-shadow: var(--shadow-card);
+}
+
+.shadow-floating {
+  box-shadow: var(--shadow-floating);
+}
+
+/* 3D Perspective & Depth System */
+.perspective-1200 {
+  perspective: 1200px;
+}
+
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.depth-layer-1 {
+  transform: translateZ(18px);
+}
+
+.depth-layer-2 {
+  transform: translateZ(34px);
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0);
+  }
+}
+
+.animate-float-slow {
+  animation: floatSlow 6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-slow {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}
