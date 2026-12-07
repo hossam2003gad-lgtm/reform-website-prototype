@@ -94,10 +94,13 @@ const OUTER_QUOTE_PAIRS: ReadonlyArray<readonly [string, string]> = [
 
 const LOGIN_WALL_PATTERNS = [
   /log\s*in\s*(?:or\s*sign\s*up|to\s*(?:continue|facebook|instagram|linkedin|x))/i,
-  /sign\s*in\s*to\s*(?:linkedin|x|facebook|instagram)/i,
+  /sign\s*(?:in|up)\s*to\s*(?:linkedin|x|facebook|instagram|view|continue)/i,
   /join\s*linkedin/i,
   /you\s*must\s*log\s*in\s*to\s*continue/i,
+  /see\s+(?:posts,?\s+photos\s+and\s+more|more\s+of\s+.+?)\s+on\s+(?:facebook|instagram)/i,
+  /enjoy\s+the\s+videos\s+and\s+music\s+you\s+love,\s+upload\s+original\s+content/i,
   /تسجيل\s*الدخول\s*(?:إلى\s*(?:فيسبوك|إنستغرام|لينكدإن))?/i,
+  /شاهد\s+(?:المزيد\s+من\s+)?(?:المنشورات|الصور).+?(?:فيسبوك|إنستغرام)/i,
   /page\s*not\s*found/i,
   /^instagram$/i,
   /^facebook$/i,
@@ -105,6 +108,207 @@ const LOGIN_WALL_PATTERNS = [
   /^x$/i,
   /^tiktok$/i,
 ];
+
+// ============================================================================
+// SURGICAL SOCIAL ENGAGEMENT & UI CHROME STRIPPING PIPELINE (AR + EN)
+// Eliminates ALL likes, reactions, comments, shares, views, retweets, reposts,
+// follower counts, user comment blocks, and platform login-wall / UI chrome.
+// ============================================================================
+
+const ENGAGEMENT_NUM_SRC =
+  '(?:[\\d\\u0660-\\u0669]+(?:[.,\\u066B\\u066C][\\d\\u0660-\\u0669]+)*(?:\\s*(?:[KkMmBb](?![A-Za-z])|ألف|الف|آلاف|الاف|مليون|ملايين|مليار))?\\+?)';
+
+const EN_METRIC_SRC =
+  '(?:likes?|reactions?|comments?|shares?|views?|reposts?|retweets?|replies?|reply|saves?|bookmarks?|followers?|following|posts?|videos?|watching|subscribers?|upvotes?|downvotes?|impressions?|engagements?|talking\\s+about\\s+this|were\\s+here)';
+
+const AR_TANWEEN = '(?:[\\u064B-\\u0652]*ا[\\u064B-\\u0652]*|[\\u064B-\\u0652]+)?';
+
+const AR_METRIC_SRC =
+  `(?:من\\s+الإعجابات|من\\s+الاعجابات|من\\s+التعليقات|من\\s+التفاعلات|من\\s+المشاهدات|من\\s+المشاركات` +
+  `|تسجيلات?\\s+الإعجاب|تسجيلات?\\s+الاعجاب|تسجيل\\s+إعجاب|تسجيل\\s+اعجاب` +
+  `|(?:إعجاب|اعجاب)(?:ات|ان|${AR_TANWEEN})` +
+  `|لايك(?:ات)?` +
+  `|تفاعل(?:ات|ان|${AR_TANWEEN})` +
+  `|تعليق(?:ات|ان|${AR_TANWEEN})` +
+  `|مشارك(?:ات|تان|ة)` +
+  `|مشاهد(?:ات|ة)` +
+  `|رد(?:ود)?` +
+  `|(?:إعادة|اعادة)\\s+نشر` +
+  `|متابع(?:ين|ون|ات)?` +
+  `|يتابع(?:ون)?` +
+  `|معجب(?:ين|ون)?` +
+  `|منشور(?:ات)?` +
+  `|يتحدث(?:ون)?\\s+عن\\s+هذا` +
+  `|شخص(?:ا|اً|ًا)?\\s+يتحدث(?:ون)?\\s+عن\\s+هذا)`;
+
+const ENGAGEMENT_ITEM_SRC =
+  `(?:` +
+  `(?:all\\s+|total\\s+|كل\\s+|إجمالي\\s+)?${ENGAGEMENT_NUM_SRC}\\s*${EN_METRIC_SRC}\\b` +
+  `|(?:all\\s+|total\\s+)?\\b(?:likes?|reactions?|comments?|shares?|views?|reposts?|retweets?|replies?|saves?|bookmarks?|followers?|following|subscribers?)\\s*(?:[:：]\\s*${ENGAGEMENT_NUM_SRC}|\\(\\s*${ENGAGEMENT_NUM_SRC}\\s*\\))` +
+  `|(?:كل\\s+|إجمالي\\s+)?${ENGAGEMENT_NUM_SRC}\\s*${AR_METRIC_SRC}(?!\\p{L})` +
+  `|(?:كل\\s+|جميع\\s+)?(?:الإعجابات|الاعجابات|إعجابات|اعجابات|اللايكات|لايكات|التفاعلات|تفاعلات|التعليقات|تعليقات|المشاركات|مشاركات|المشاهدات|مشاهدات|الردود|ردود|المتابعون|المتابعين)\\s*(?:[:：]\\s*${ENGAGEMENT_NUM_SRC}|\\(\\s*${ENGAGEMENT_NUM_SRC}\\s*\\))` +
+  `|(?:يتحدث|كان)\\s+${ENGAGEMENT_NUM_SRC}\\s+(?:(?:شخص(?:ا|اً|ًا)?\\s+)?عن\\s+هذا|هنا)` +
+  `)`;
+
+const ENGAGEMENT_SEP_SRC = '(?:\\s*[,،·•|/\\-&+]+\\s*|\\s+)';
+const ENGAGEMENT_CLUSTER_SRC = `${ENGAGEMENT_ITEM_SRC}(?:${ENGAGEMENT_SEP_SRC}${ENGAGEMENT_ITEM_SRC})*`;
+const PLATFORM_ON_SUFFIX_SRC =
+  '(?:\\s+(?:on\\s+(?:Facebook|Instagram|LinkedIn|X|Twitter|TikTok|YouTube)|على\\s+(?:فيسبوك|إنستغرام|انستغرام|انستقرام|لينكدإن|لينكدان|تيك\\s*توك|إكس|تويتر|يوتيوب)))?';
+
+// Instagram: "45 likes, 3 comments - reform.ps on December 3, 2026: \"...\"" (EN + AR)
+const IG_PREFIX_RE = new RegExp(
+  `^\\s*${ENGAGEMENT_CLUSTER_SRC}\\s*[-–—:|·•]\\s*[^\\n:]{1,90}?(?:(?:on\\s+[A-Za-z]+\\s+\\d{1,2},?\\s+\\d{4}|في\\s+[\\d\\u0660-\\u0669]{1,2}\\s+[\\u0600-\\u06FF]+\\s+[\\d\\u0660-\\u0669]{4})\\s*)?:\\s*`,
+  'iu',
+);
+
+// TikTok: "1.5K likes, 42 comments. TikTok video from @reform.ps (...): \"...\""
+const TIKTOK_PREFIX_RE = new RegExp(
+  `^\\s*(?:${ENGAGEMENT_CLUSTER_SRC}\\s*[.,·•|\\-–—]?\\s*)?TikTok\\s+video\\s+from\\s+[^\\n:]{1,100}:\\s*`,
+  'iu',
+);
+
+// Instagram / profile boilerplate: "12K Followers, 450 Following, 890 Posts - See Instagram photos and videos from ..."
+const IG_PROFILE_BOILERPLATE_RE = new RegExp(
+  `^\\s*${ENGAGEMENT_CLUSTER_SRC}\\s*[-–—]\\s*See\\s+Instagram\\s+photos\\s+and\\s+videos\\s+from\\s+[^\\n]+$`,
+  'iu',
+);
+
+const LEADING_ENGAGEMENT_RE = new RegExp(
+  `^\\s*${ENGAGEMENT_CLUSTER_SRC}${PLATFORM_ON_SUFFIX_SRC}(?:\\s*[-–—:|·•.,،]\\s*|\\s+$|$)`,
+  'iu',
+);
+
+const TRAILING_ENGAGEMENT_RE = new RegExp(
+  `(?:^|\\s*[-–—:|·•.,،]\\s*)${ENGAGEMENT_CLUSTER_SRC}${PLATFORM_ON_SUFFIX_SRC}\\s*$`,
+  'iu',
+);
+
+const PAREN_ENGAGEMENT_RE = new RegExp(`\\(\\s*${ENGAGEMENT_CLUSTER_SRC}\\s*\\)`, 'giu');
+const INLINE_ENGAGEMENT_RE = new RegExp(
+  `${ENGAGEMENT_CLUSTER_SRC}${PLATFORM_ON_SUFFIX_SRC}`,
+  'giu',
+);
+
+const SOCIAL_UI_CHROME_PATTERNS: ReadonlyArray<RegExp> = [
+  /See\s+more\s+of\s+[^\n.]{1,90}\s+on\s+(?:Facebook|Instagram|LinkedIn|X|TikTok)\.?/gi,
+  /See\s+posts,?\s+photos\s+and\s+more\s+on\s+(?:Facebook|Instagram)\.?/gi,
+  /Log\s*in\s+or\s+sign\s+up(?:\s+for\s+(?:Facebook|Instagram|LinkedIn))?(?:\s+to\s+(?:view|connect|continue)[^\n.]*)?\.?/gi,
+  /Log\s*in\s+to\s+(?:Facebook|Instagram|LinkedIn|X|TikTok|continue)[^\n.]*\.?/gi,
+  /Sign\s*(?:in|up)\s+to\s+(?:view|see|continue|LinkedIn|Facebook|Instagram|X)[^\n.]*\.?/gi,
+  /You\s+must\s+log\s*in\s+to\s+continue\.?/gi,
+  /Enjoy\s+the\s+videos\s+and\s+music\s+you\s+love,\s+upload\s+original\s+content,\s+and\s+share\s+it\s+all\s+with\s+friends,\s+family,\s+and\s+the\s+world\s+on\s+YouTube\.?/gi,
+  /View\s+(?:all\s+)?(?:[\d.,\u0660-\u0669]+\s*[KkMmBb]?\s+)?(?:more\s+|previous\s+)?(?:comments?|replies?|reactions?)\b(?:\s*\(\s*[\d.,\u0660-\u0669]+\s*\))?/gi,
+  /(?:Show|Load)\s+(?:all\s+|more\s+)?(?:[\d.,\u0660-\u0669]+\s+)?(?:comments?|replies?)\b/gi,
+  /\b(?:Most\s+relevant|Newest\s+comments?|All\s+comments?|Top\s+comments?)\b/gi,
+  /\b(?:Write|Add|Leave|Post)\s+a\s+(?:public\s+)?(?:comment|reply)\b\.{0,3}/gi,
+  /\bAll\s+reactions\s*:?/gi,
+  /\bTop\s+fan\b/gi,
+  /\b(?:Like|Love|Care|Haha|Wow|Sad|Angry|Celebrate|Support|Insightful|Funny|Comment|Reply|Share|Repost|Retweet|Send|Save|Bookmark)(?:\s*[·•|/,\-–—]?\s*(?:Like|Love|Care|Haha|Wow|Sad|Angry|Celebrate|Support|Insightful|Funny|Comment|Reply|Share|Repost|Retweet|Send|Save|Bookmark))+\b/gi,
+  /عرض\s+(?:جميع|كل|المزيد\s+من|بقية)?\s*(?:التعليقات|الردود|التفاعلات)(?:\s*\(\s*[\d.,\u0660-\u0669]+\s*\))?/gu,
+  /(?:إظهار|اظهار|تحميل)\s+(?:المزيد\s+من\s+)?(?:التعليقات|الردود)/gu,
+  /تسجيل\s+الدخول\s+(?:إلى|الى|أو\s+إنشاء\s+حساب|للمتابعة)[^\n.]*\.?/gu,
+  /سجّ?ل\s+الدخول[^\n.]*\.?/gu,
+  /شاهد\s+(?:المزيد\s+من\s+)?(?:المنشورات|الصور|مقاطع\s+الفيديو)[^\n.]*(?:على\s+(?:فيسبوك|إنستغرام|انستغرام))?\.?/gu,
+  /(?:اكتب|أضف|اضف|اترك)\s+(?:تعليق(?:اً|ًا|ا)?|رد(?:اً|ًا|ا)?)\.{0,3}/gu,
+  /(?:الأكثر\s+ملاءمة|الاكثر\s+ملاءمة|الأحدث\s+أولاً|جميع\s+التعليقات|أبرز\s+التعليقات|كل\s+التفاعلات\s*:?|جميع\s+التفاعلات\s*:?|أبرز\s+المعجبين|معجب\s+نشط)/gu,
+  /(?:أعجبني|اعجبني|أحببته|أدعمه|أضحكني|أدهشني|أحزنني|أغضبني|لايك|إعجاب|اعجاب|تفاعل|تعليق|مشاركة|رد|إرسال|حفظ|(?:إعادة|اعادة)\s+نشر)(?:\s*[·•|/،,\-–—]?\s*(?:أعجبني|اعجبني|أحببته|أدعمه|أضحكني|أدهشني|أحزنني|أغضبني|لايك|إعجاب|اعجاب|تفاعل|تعليق|مشاركة|رد|إرسال|حفظ|(?:إعادة|اعادة)\s+نشر))+/gu,
+];
+
+const STANDALONE_UI_LINE_RE =
+  /^(?:Like|Comment|Share|Reply|Repost|Retweet|Send|Save|Bookmark|Author|Top\s+fan|Follow|Following|Subscribe|Subscribed|See\s+more|See\s+less|Read\s+more|Translate|See\s+translation|Most\s+relevant|All\s+reactions|Comments?|Reactions?|Likes?|Shares?|Views?|Replies?|أعجبني|اعجبني|لايك|لايكات|إعجاب|اعجاب|إعجابات|اعجابات|تفاعل|تفاعلات|تعليق|تعليقات|مشاركة|مشاركات|مشاهدة|مشاهدات|رد|ردود|إرسال|حفظ|متابعة|يتابع|اشتراك|المؤلف|الكاتب|عرض\s+المزيد|عرض\s+أقل|عرض\s+الترجمة|الأكثر\s+ملاءمة|كل\s+التفاعلات|أبرز\s+المعجبين)\s*[:：·•|]?\s*$/iu;
+
+const COMMENT_SECTION_BOUNDARY_RE =
+  /^(?:عرض\s+(?:جميع|كل|المزيد\s+من)\s+التعليقات|جميع\s+التعليقات|أبرز\s+التعليقات|الأكثر\s+ملاءمة|اترك\s+تعليق|أضف\s+تعليق|اكتب\s+تعليق|View\s+(?:all\s+)?(?:[\d.,\u0660-\u0669]+\s+)?(?:more\s+)?comments?|All\s+comments|Most\s+relevant|Top\s+comments|Comments?\s*\(\s*[\d.,\u0660-\u0669]+\s*\)|Leave\s+a\s+(?:comment|reply)|Write\s+a\s+comment)/iu;
+
+const COMMENT_ROW_RE =
+  /(?:[·•|]\s*(?:\d+\s*[smhdwy]|just\s+now|yesterday|منذ\s+[^\n·•|]{1,20})\s*[·•|]\s*(?:Like|Reply|أعجبني|رد)|(?:^|\s)(?:Like|أعجبني)\s*[·•|]\s*(?:Reply|رد)(?:\s*[·•|]\s*(?:Share|مشاركة))?\s*$)/iu;
+
+const NOISE_TAG_RE =
+  /^(?:likes?|reactions?|comments?|shares?|views?|reposts?|retweets?|replies?|followers?|following|subscribers?|bookmarks?|saves?|إعجاب|اعجاب|إعجابات|اعجابات|لايك|لايكات|تفاعل|تفاعلات|تعليق|تعليقات|مشاهدة|مشاهدات|متابعين|متابعون)$/i;
+
+function stripInlineEngagementNoise(segment: string): string {
+  let out = segment.trim();
+  if (!out) return '';
+  if (IG_PROFILE_BOILERPLATE_RE.test(out)) return '';
+  if (STANDALONE_UI_LINE_RE.test(out)) return '';
+  if (COMMENT_ROW_RE.test(out)) return '';
+
+  // Remove parenthesized engagement counts first: "(38 likes, 7 comments)"
+  out = out.replace(PAREN_ENGAGEMENT_RE, ' ');
+
+  // Remove known UI chrome phrases (EN + AR)
+  for (const re of SOCIAL_UI_CHROME_PATTERNS) {
+    out = out.replace(re, ' ');
+  }
+
+  // Strip leading/trailing engagement clusters and inline clusters
+  out = out
+    .replace(LEADING_ENGAGEMENT_RE, ' ')
+    .replace(TRAILING_ENGAGEMENT_RE, ' ')
+    .replace(INLINE_ENGAGEMENT_RE, ' ');
+
+  // Clean up orphaned separators/punctuation left behind by stripping
+  out = out
+    .replace(/^[\s·•|,\-–—:؛،/\\]+/, '')
+    .replace(/[\s·•|,\-–—:؛،/\\]+$/, '')
+    .replace(/\s*[·•|]\s*(?:[·•|]\s*)+/g, ' · ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+
+  if (!out || STANDALONE_UI_LINE_RE.test(out)) return '';
+  return out;
+}
+
+function cleanSingleLine(line: string): string {
+  let working = line.trim();
+  if (!working) return '';
+  if (IG_PROFILE_BOILERPLATE_RE.test(working)) return '';
+  if (STANDALONE_UI_LINE_RE.test(working)) return '';
+  if (COMMENT_ROW_RE.test(working)) return '';
+
+  // Strip Instagram & TikTok scrape prefixes before splitting segments
+  working = working
+    .replace(IG_PREFIX_RE, '')
+    .replace(TIKTOK_PREFIX_RE, '')
+    .replace(/^[^\n:]{1,80}\s+on\s+(?:Instagram|Facebook|LinkedIn|X|Twitter|TikTok)\s*:\s*/i, '')
+    .replace(/^[^\n:]{1,80}\s+على\s+(?:فيسبوك|إنستغرام|انستغرام|انستقرام|لينكدإن|لينكدان|تيك\s*توك|إكس|تويتر)\s*:\s*/u, '')
+    .trim();
+
+  if (!working) return '';
+
+  // Filter pipe-delimited segments (e.g. "38 reactions · 7 comments | Real title | 1.2K views")
+  if (working.includes('|')) {
+    const keptSegments = working
+      .split('|')
+      .map((seg) => stripInlineEngagementNoise(seg))
+      .filter((seg) => seg.length > 0 && !isLoginWallOrBoilerplate(seg));
+    working = keptSegments.join(' | ').trim();
+  } else {
+    working = stripInlineEngagementNoise(working);
+  }
+
+  // Also strip dot/bullet sub-segments that contain ONLY engagement noise
+  if (working.includes('·') || working.includes('•')) {
+    const keptSub = working
+      .split(/\s*[·•]\s*/)
+      .map((sub) => stripInlineEngagementNoise(sub))
+      .filter((sub) => sub.length > 0 && !isLoginWallOrBoilerplate(sub));
+    working = keptSub.join(' · ').trim();
+  }
+
+  return working;
+}
+
+export function isEngagementOrCommentNoise(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  if (COMMENT_SECTION_BOUNDARY_RE.test(trimmed)) return true;
+  if (COMMENT_ROW_RE.test(trimmed)) return true;
+  if (STANDALONE_UI_LINE_RE.test(trimmed)) return true;
+  if (IG_PROFILE_BOILERPLATE_RE.test(trimmed)) return true;
+  const cleaned = cleanSingleLine(trimmed);
+  return cleaned.length === 0;
+}
 
 function stripIpv6Brackets(hostname: string): string {
   const trimmed = hostname.trim();
@@ -470,44 +674,84 @@ export function sanitizeSocialCaption(raw: string): string {
   if (typeof raw !== 'string') return '';
   let text = decodeHtmlEntities(raw)
     .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/\r\n?/g, '\n')
     .trim();
   if (!text) return '';
 
+  const unwrapQuotes = (input: string, hadPrefix: boolean): string => {
+    let t = input.trim();
+    let unwrappedPair = false;
+    for (const [open, close] of OUTER_QUOTE_PAIRS) {
+      if (t.length >= 2 && t.startsWith(open) && t.endsWith(close)) {
+        t = t.slice(open.length, t.length - close.length).trim();
+        unwrappedPair = true;
+        break;
+      }
+    }
+    if (!unwrappedPair) {
+      for (const [open, close] of OUTER_QUOTE_PAIRS) {
+        if (t.startsWith(open) && (hadPrefix || !t.slice(open.length).includes(close))) {
+          t = t.slice(open.length).trim();
+          break;
+        }
+      }
+      for (const [open, close] of OUTER_QUOTE_PAIRS) {
+        if (hadPrefix && t.endsWith(close) && !t.slice(0, -close.length).includes(open)) {
+          t = t.slice(0, -close.length).trim();
+          break;
+        }
+      }
+    }
+    return t;
+  };
+
+  // Pass 1: Strip top-level Instagram / TikTok / platform prefixes before line splitting
   const beforePrefixStrip = text;
   text = text
-    .replace(
-      /^\d[\d,.]*\s+likes?,\s+\d[\d,.]*\s+comments?\s*[-–—]\s*[^\n:]+?\s+on\s+[A-Za-z]+\s+\d{1,2},\s+\d{4}\s*:?\s*/i,
-      '',
-    )
-    .replace(/^[^\n:]{1,60}\s+on\s+(?:Instagram|Facebook|LinkedIn|X|TikTok)\s*:\s*/i, '')
+    .replace(IG_PREFIX_RE, '')
+    .replace(TIKTOK_PREFIX_RE, '')
+    .replace(/^[^\n:]{1,80}\s+on\s+(?:Instagram|Facebook|LinkedIn|X|Twitter|TikTok)\s*:\s*/i, '')
+    .replace(/^[^\n:]{1,80}\s+على\s+(?:فيسبوك|إنستغرام|انستغرام|انستقرام|لينكدإن|لينكدان|تيك\s*توك|إكس|تويتر)\s*:\s*/u, '')
     .trim();
 
   const hadScrapePrefix = text !== beforePrefixStrip;
-  let unwrappedPair = false;
-  for (const [open, close] of OUTER_QUOTE_PAIRS) {
-    if (text.length >= 2 && text.startsWith(open) && text.endsWith(close)) {
-      text = text.slice(open.length, text.length - close.length).trim();
-      unwrappedPair = true;
+  text = unwrapQuotes(text, hadScrapePrefix);
+
+  // Pass 2: Line-by-line engagement, UI chrome, and comment-section stripping
+  const rawLines = text.split('\n');
+  const cleanLines: string[] = [];
+  for (const rawLine of rawLines) {
+    const trimmedLine = rawLine.trim();
+    if (!trimmedLine) {
+      if (cleanLines.length > 0 && cleanLines[cleanLines.length - 1] !== '') {
+        cleanLines.push('');
+      }
+      continue;
+    }
+    // If we hit a comment-section boundary after real content, stop pulling comment section lines
+    if (cleanLines.some((l) => l.length > 0) && COMMENT_SECTION_BOUNDARY_RE.test(trimmedLine)) {
       break;
     }
+    const cleanedLine = cleanSingleLine(trimmedLine);
+    if (!cleanedLine) continue;
+    cleanLines.push(cleanedLine);
   }
 
-  if (!unwrappedPair) {
-    for (const [open, close] of OUTER_QUOTE_PAIRS) {
-      if (text.startsWith(open) && (hadScrapePrefix || !text.slice(open.length).includes(close))) {
-        text = text.slice(open.length).trim();
-        break;
-      }
-    }
-    for (const [open, close] of OUTER_QUOTE_PAIRS) {
-      if (hadScrapePrefix && text.endsWith(close) && !text.slice(0, -close.length).includes(open)) {
-        text = text.slice(0, -close.length).trim();
-        break;
-      }
-    }
+  let result = cleanLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  if (!result) return '';
+
+  // Pass 3: Unwrap any quotes exposed after prefix/segment stripping & run one final safety pass
+  const afterUnwrap = unwrapQuotes(result, true);
+  if (afterUnwrap !== result) {
+    result = afterUnwrap
+      .split('\n')
+      .map((l) => (l.trim() ? cleanSingleLine(l) : ''))
+      .filter((l, idx, arr) => l.length > 0 || (idx > 0 && arr[idx - 1].length > 0))
+      .join('\n')
+      .trim();
   }
 
-  return text;
+  return result;
 }
 
 function isLoginWallOrBoilerplate(text: string): boolean {
@@ -722,11 +966,16 @@ function extractArticleParagraphs(html: string): string {
   const pRe = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
   let m: RegExpExecArray | null;
   while ((m = pRe.exec(scope)) !== null) {
-    const text = stripHtmlTags(m[1]).replace(/\s+/g, ' ').trim();
-    if (text.length < 35) continue;
-    if (/cookie|privacy policy|all rights reserved|جميع الحقوق محفوظة|سياسة الخصوصية/i.test(text)) {
+    const rawParagraph = stripHtmlTags(m[1]).replace(/\s+/g, ' ').trim();
+    if (rawParagraph.length < 35) continue;
+    if (/cookie|privacy policy|all rights reserved|جميع الحقوق محفوظة|سياسة الخصوصية/i.test(rawParagraph)) {
       continue;
     }
+    if (isEngagementOrCommentNoise(rawParagraph)) {
+      continue;
+    }
+    const text = sanitizeSocialCaption(rawParagraph).replace(/\s+/g, ' ').trim();
+    if (text.length < 30 || isLoginWallOrBoilerplate(text)) continue;
     const key = text.slice(0, 80).toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -756,6 +1005,8 @@ function extractHashtags(texts: Array<string | null | undefined>, extraKeywords:
   const addTag = (raw: string) => {
     const cleaned = raw.replace(/^#+/, '').trim();
     if (!cleaned || cleaned.length < 2 || cleaned.length > 40) return;
+    if (NOISE_TAG_RE.test(cleaned)) return;
+    if (isEngagementOrCommentNoise(cleaned)) return;
     const key = cleaned.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
@@ -949,13 +1200,18 @@ async function tryYouTubeOembed(parsedUrl: URL): Promise<RawExtractedFields | nu
       // Optional enrichment
     }
 
+    const cleanDesc = description ? sanitizeSocialCaption(description) : '';
+    const usableDesc = cleanDesc && !isLoginWallOrBoilerplate(cleanDesc) ? cleanDesc : '';
+    const usableTitle = title && !isLoginWallOrBoilerplate(title) ? title : '';
+    const cleanAuthor = author ? sanitizeSocialCaption(author) : '';
+
     return {
       canonicalUrl: canonical,
-      title: title || null,
-      summary: description ? sanitizeSocialCaption(description) : title || null,
-      body: description ? sanitizeSocialCaption(description) : title || null,
+      title: usableTitle || null,
+      summary: usableDesc || usableTitle || null,
+      body: usableDesc || usableTitle || null,
       imageUrl: thumb,
-      author,
+      author: cleanAuthor && !isLoginWallOrBoilerplate(cleanAuthor) ? cleanAuthor : null,
       publishedAt,
       embedUrl: ytId ? `https://www.youtube-nocookie.com/embed/${ytId}?rel=0&modestbranding=1` : null,
       videoUrl: ytId ? canonical : null,
@@ -1000,14 +1256,16 @@ async function tryOtherOembed(
       upload_date?: string;
     };
 
-    const htmlText = typeof data.html === 'string' ? stripHtmlTags(data.html) : '';
-    const title =
+    const htmlText = typeof data.html === 'string' ? sanitizeSocialCaption(stripHtmlTags(data.html)) : '';
+    const rawTitle =
       (typeof data.title === 'string' && sanitizeSocialCaption(data.title)) ||
       (htmlText ? htmlText.split('\n')[0].slice(0, 140) : '');
-    const body =
+    const title = rawTitle && !isLoginWallOrBoilerplate(rawTitle) ? rawTitle : '';
+    const rawBody =
       (typeof data.description === 'string' && sanitizeSocialCaption(data.description)) ||
       htmlText ||
       title;
+    const body = rawBody && !isLoginWallOrBoilerplate(rawBody) ? rawBody : '';
     const summary = body.slice(0, 260);
     const thumb =
       typeof data.thumbnail_url === 'string' ? resolveSafeImageUrl(data.thumbnail_url, parsedUrl) : null;
@@ -1114,24 +1372,30 @@ async function tryHtmlMetadataExtraction(
     const articleTags = extractAllMetaContents(html, 'article:tag');
     const articleParagraphs = platform === 'website' ? extractArticleParagraphs(html) : '';
 
-    const rawTitle = jsonLd.title || ogTitle || htmlTitle || '';
-    const cleanTitle = sanitizeSocialCaption(rawTitle);
-    const rawDesc = ogDesc || jsonLd.description || '';
-    const cleanDesc = sanitizeSocialCaption(rawDesc);
-    const cleanBody = sanitizeSocialCaption(jsonLd.body || articleParagraphs || cleanDesc);
+    const pickFirstClean = (candidates: Array<string | null | undefined>): string => {
+      for (const candidate of candidates) {
+        if (!candidate) continue;
+        const cleaned = sanitizeSocialCaption(candidate);
+        if (cleaned && !isLoginWallOrBoilerplate(cleaned)) {
+          return cleaned;
+        }
+      }
+      return '';
+    };
 
-    const usableTitle = cleanTitle && !isLoginWallOrBoilerplate(cleanTitle) ? cleanTitle : '';
-    const usableDesc = cleanDesc && !isLoginWallOrBoilerplate(cleanDesc) ? cleanDesc : '';
-    const usableBody = cleanBody && !isLoginWallOrBoilerplate(cleanBody) ? cleanBody : '';
+    const usableTitle = pickFirstClean([jsonLd.title, ogTitle, htmlTitle]);
+    const usableDesc = pickFirstClean([ogDesc, jsonLd.description]);
+    const usableBody = pickFirstClean([jsonLd.body, articleParagraphs, usableDesc]);
     const safeImg = resolveSafeImageUrl(metaImg, finalUrl);
+    const cleanAuthor = author ? sanitizeSocialCaption(author) : '';
 
     const candidate: RawExtractedFields = {
       canonicalUrl: isSafeExternalUrl(canonical) ? canonical : finalUrl.toString(),
-      title: usableTitle || (usableDesc ? usableDesc.split(/[.!?\n]/)[0].slice(0, 120) : null),
+      title: usableTitle || (usableDesc ? usableDesc.split(/[.!؟?\n]/)[0].slice(0, 120) : null),
       summary: usableDesc || (usableBody ? usableBody.slice(0, 260) : null),
       body: usableBody || usableDesc || null,
       imageUrl: safeImg,
-      author: author && !isLoginWallOrBoilerplate(author) ? author : null,
+      author: cleanAuthor && !isLoginWallOrBoilerplate(cleanAuthor) ? cleanAuthor : null,
       publishedAt,
       keywords: [...(jsonLd.keywords ?? []), ...articleTags],
       method: 'html-metadata',
@@ -1195,6 +1459,8 @@ async function tryMicrolinkFallback(parsedUrl: URL): Promise<RawExtractedFields 
 
     if (!usableTitle && !usableDesc && !safeImg) return null;
 
+    const cleanAuthor = sanitizeSocialCaption(data.author || data.publisher || '');
+
     return {
       canonicalUrl:
         data.url && isSafeExternalUrl(data.url) ? data.url : parsedUrl.toString(),
@@ -1202,7 +1468,7 @@ async function tryMicrolinkFallback(parsedUrl: URL): Promise<RawExtractedFields 
       summary: usableDesc || usableTitle || null,
       body: usableDesc || usableTitle || null,
       imageUrl: safeImg,
-      author: data.author || data.publisher || null,
+      author: cleanAuthor && !isLoginWallOrBoilerplate(cleanAuthor) ? cleanAuthor : null,
       publishedAt: normalizeIsoDate(data.date),
       method: 'microlink-fallback',
     };
@@ -1329,9 +1595,13 @@ export default async function handler(req: IncomingReq, res: OutgoingRes): Promi
   }
 
   const fallbackTitles = buildFallbackTitleFromUrl(dnsSafeUrl, platform);
-  const rawTitle = (extracted?.title || '').trim();
-  const rawSummary = (extracted?.summary || '').trim();
-  const rawBody = (extracted?.body || rawSummary || '').trim();
+  const rawTitleClean = sanitizeSocialCaption(extracted?.title || '');
+  const rawSummaryClean = sanitizeSocialCaption(extracted?.summary || '');
+  const rawBodyClean = sanitizeSocialCaption(extracted?.body || rawSummaryClean || '');
+
+  const rawTitle = rawTitleClean && !isLoginWallOrBoilerplate(rawTitleClean) ? rawTitleClean : '';
+  const rawSummary = rawSummaryClean && !isLoginWallOrBoilerplate(rawSummaryClean) ? rawSummaryClean : '';
+  const rawBody = rawBodyClean && !isLoginWallOrBoilerplate(rawBodyClean) ? rawBodyClean : rawSummary;
 
   const hasSubstantiveText = rawTitle.length >= 6 || rawSummary.length >= 15;
   const partial = !hasSubstantiveText || (platform !== 'website' && !extracted?.imageUrl && !rawSummary);

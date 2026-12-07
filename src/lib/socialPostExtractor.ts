@@ -129,16 +129,134 @@ const OUTER_QUOTE_PAIRS: ReadonlyArray<readonly [string, string]> = [
 
 const LOGIN_WALL_PATTERNS = [
   /log\s*in\s*(?:or\s*sign\s*up|to\s*(?:continue|facebook|instagram|linkedin|x))/i,
-  /sign\s*in\s*to\s*(?:linkedin|x|facebook|instagram)/i,
+  /sign\s*(?:in|up)\s*to\s*(?:linkedin|x|facebook|instagram|view|continue)/i,
   /join\s*linkedin/i,
   /you\s*must\s*log\s*in\s*to\s*continue/i,
-  /تسجيل\s*الدخول/i,
+  /see\s+(?:posts,?\s+photos\s+and\s+more|more\s+of\s+.+?)\s+on\s+(?:facebook|instagram)/i,
+  /enjoy\s+the\s+videos\s+and\s+music\s+you\s+love,\s+upload\s+original\s+content/i,
+  /تسجيل\s*الدخول\s*(?:إلى\s*(?:فيسبوك|إنستغرام|لينكدإن))?/i,
+  /شاهد\s+(?:المزيد\s+من\s+)?(?:المنشورات|الصور).+?(?:فيسبوك|إنستغرام)/i,
+  /page\s*not\s*found/i,
   /^instagram$/i,
   /^facebook$/i,
   /^linkedin$/i,
   /^x$/i,
   /^tiktok$/i,
 ];
+
+// ============================================================================
+// SURGICAL SOCIAL ENGAGEMENT & UI CHROME STRIPPING PIPELINE (AR + EN)
+// Eliminates ALL likes, reactions, comments, shares, views, retweets, reposts,
+// follower counts, user comment blocks, and platform login-wall / UI chrome.
+// ============================================================================
+
+const ENGAGEMENT_NUM_SRC =
+  '(?:[\\d\\u0660-\\u0669]+(?:[.,\\u066B\\u066C][\\d\\u0660-\\u0669]+)*(?:\\s*(?:[KkMmBb](?![A-Za-z])|ألف|الف|آلاف|الاف|مليون|ملايين|مليار))?\\+?)';
+
+const EN_METRIC_SRC =
+  '(?:likes?|reactions?|comments?|shares?|views?|reposts?|retweets?|replies?|reply|saves?|bookmarks?|followers?|following|posts?|videos?|watching|subscribers?|upvotes?|downvotes?|impressions?|engagements?|talking\\s+about\\s+this|were\\s+here)';
+
+const AR_TANWEEN = '(?:[\\u064B-\\u0652]*ا[\\u064B-\\u0652]*|[\\u064B-\\u0652]+)?';
+
+const AR_METRIC_SRC =
+  `(?:من\\s+الإعجابات|من\\s+الاعجابات|من\\s+التعليقات|من\\s+التفاعلات|من\\s+المشاهدات|من\\s+المشاركات` +
+  `|تسجيلات?\\s+الإعجاب|تسجيلات?\\s+الاعجاب|تسجيل\\s+إعجاب|تسجيل\\s+اعجاب` +
+  `|(?:إعجاب|اعجاب)(?:ات|ان|${AR_TANWEEN})` +
+  `|لايك(?:ات)?` +
+  `|تفاعل(?:ات|ان|${AR_TANWEEN})` +
+  `|تعليق(?:ات|ان|${AR_TANWEEN})` +
+  `|مشارك(?:ات|تان|ة)` +
+  `|مشاهد(?:ات|ة)` +
+  `|رد(?:ود)?` +
+  `|(?:إعادة|اعادة)\\s+نشر` +
+  `|متابع(?:ين|ون|ات)?` +
+  `|يتابع(?:ون)?` +
+  `|معجب(?:ين|ون)?` +
+  `|منشور(?:ات)?` +
+  `|يتحدث(?:ون)?\\s+عن\\s+هذا` +
+  `|شخص(?:ا|اً|ًا)?\\s+يتحدث(?:ون)?\\s+عن\\s+هذا)`;
+
+const ENGAGEMENT_ITEM_SRC =
+  `(?:` +
+  `(?:all\\s+|total\\s+|كل\\s+|إجمالي\\s+)?${ENGAGEMENT_NUM_SRC}\\s*${EN_METRIC_SRC}\\b` +
+  `|(?:all\\s+|total\\s+)?\\b(?:likes?|reactions?|comments?|shares?|views?|reposts?|retweets?|replies?|saves?|bookmarks?|followers?|following|subscribers?)\\s*(?:[:：]\\s*${ENGAGEMENT_NUM_SRC}|\\(\\s*${ENGAGEMENT_NUM_SRC}\\s*\\))` +
+  `|(?:كل\\s+|إجمالي\\s+)?${ENGAGEMENT_NUM_SRC}\\s*${AR_METRIC_SRC}(?!\\p{L})` +
+  `|(?:كل\\s+|جميع\\s+)?(?:الإعجابات|الاعجابات|إعجابات|اعجابات|اللايكات|لايكات|التفاعلات|تفاعلات|التعليقات|تعليقات|المشاركات|مشاركات|المشاهدات|مشاهدات|الردود|ردود|المتابعون|المتابعين)\\s*(?:[:：]\\s*${ENGAGEMENT_NUM_SRC}|\\(\\s*${ENGAGEMENT_NUM_SRC}\\s*\\))` +
+  `|(?:يتحدث|كان)\\s+${ENGAGEMENT_NUM_SRC}\\s+(?:(?:شخص(?:ا|اً|ًا)?\\s+)?عن\\s+هذا|هنا)` +
+  `)`;
+
+const ENGAGEMENT_SEP_SRC = '(?:\\s*[,،·•|/\\-&+]+\\s*|\\s+)';
+const ENGAGEMENT_CLUSTER_SRC = `${ENGAGEMENT_ITEM_SRC}(?:${ENGAGEMENT_SEP_SRC}${ENGAGEMENT_ITEM_SRC})*`;
+const PLATFORM_ON_SUFFIX_SRC =
+  '(?:\\s+(?:on\\s+(?:Facebook|Instagram|LinkedIn|X|Twitter|TikTok|YouTube)|على\\s+(?:فيسبوك|إنستغرام|انستغرام|انستقرام|لينكدإن|لينكدان|تيك\\s*توك|إكس|تويتر|يوتيوب)))?';
+
+const IG_PREFIX_RE = new RegExp(
+  `^\\s*${ENGAGEMENT_CLUSTER_SRC}\\s*[-–—:|·•]\\s*[^\\n:]{1,90}?(?:(?:on\\s+[A-Za-z]+\\s+\\d{1,2},?\\s+\\d{4}|في\\s+[\\d\\u0660-\\u0669]{1,2}\\s+[\\u0600-\\u06FF]+\\s+[\\d\\u0660-\\u0669]{4})\\s*)?:\\s*`,
+  'iu',
+);
+
+const TIKTOK_PREFIX_RE = new RegExp(
+  `^\\s*(?:${ENGAGEMENT_CLUSTER_SRC}\\s*[.,·•|\\-–—]?\\s*)?TikTok\\s+video\\s+from\\s+[^\\n:]{1,100}:\\s*`,
+  'iu',
+);
+
+const IG_PROFILE_BOILERPLATE_RE = new RegExp(
+  `^\\s*${ENGAGEMENT_CLUSTER_SRC}\\s*[-–—]\\s*See\\s+Instagram\\s+photos\\s+and\\s+videos\\s+from\\s+[^\\n]+$`,
+  'iu',
+);
+
+const LEADING_ENGAGEMENT_RE = new RegExp(
+  `^\\s*${ENGAGEMENT_CLUSTER_SRC}${PLATFORM_ON_SUFFIX_SRC}(?:\\s*[-–—:|·•.,،]\\s*|\\s+$|$)`,
+  'iu',
+);
+
+const TRAILING_ENGAGEMENT_RE = new RegExp(
+  `(?:^|\\s*[-–—:|·•.,،]\\s*)${ENGAGEMENT_CLUSTER_SRC}${PLATFORM_ON_SUFFIX_SRC}\\s*$`,
+  'iu',
+);
+
+const PAREN_ENGAGEMENT_RE = new RegExp(`\\(\\s*${ENGAGEMENT_CLUSTER_SRC}\\s*\\)`, 'giu');
+const INLINE_ENGAGEMENT_RE = new RegExp(
+  `${ENGAGEMENT_CLUSTER_SRC}${PLATFORM_ON_SUFFIX_SRC}`,
+  'giu',
+);
+
+const SOCIAL_UI_CHROME_PATTERNS: ReadonlyArray<RegExp> = [
+  /See\s+more\s+of\s+[^\n.]{1,90}\s+on\s+(?:Facebook|Instagram|LinkedIn|X|TikTok)\.?/gi,
+  /See\s+posts,?\s+photos\s+and\s+more\s+on\s+(?:Facebook|Instagram)\.?/gi,
+  /Log\s*in\s+or\s+sign\s+up(?:\s+for\s+(?:Facebook|Instagram|LinkedIn))?(?:\s+to\s+(?:view|connect|continue)[^\n.]*)?\.?/gi,
+  /Log\s*in\s+to\s+(?:Facebook|Instagram|LinkedIn|X|TikTok|continue)[^\n.]*\.?/gi,
+  /Sign\s*(?:in|up)\s+to\s+(?:view|see|continue|LinkedIn|Facebook|Instagram|X)[^\n.]*\.?/gi,
+  /You\s+must\s+log\s*in\s+to\s+continue\.?/gi,
+  /Enjoy\s+the\s+videos\s+and\s+music\s+you\s+love,\s+upload\s+original\s+content,\s+and\s+share\s+it\s+all\s+with\s+friends,\s+family,\s+and\s+the\s+world\s+on\s+YouTube\.?/gi,
+  /View\s+(?:all\s+)?(?:[\d.,\u0660-\u0669]+\s*[KkMmBb]?\s+)?(?:more\s+|previous\s+)?(?:comments?|replies?|reactions?)\b(?:\s*\(\s*[\d.,\u0660-\u0669]+\s*\))?/gi,
+  /(?:Show|Load)\s+(?:all\s+|more\s+)?(?:[\d.,\u0660-\u0669]+\s+)?(?:comments?|replies?)\b/gi,
+  /\b(?:Most\s+relevant|Newest\s+comments?|All\s+comments?|Top\s+comments?)\b/gi,
+  /\b(?:Write|Add|Leave|Post)\s+a\s+(?:public\s+)?(?:comment|reply)\b\.{0,3}/gi,
+  /\bAll\s+reactions\s*:?/gi,
+  /\bTop\s+fan\b/gi,
+  /\b(?:Like|Love|Care|Haha|Wow|Sad|Angry|Celebrate|Support|Insightful|Funny|Comment|Reply|Share|Repost|Retweet|Send|Save|Bookmark)(?:\s*[·•|/,\-–—]?\s*(?:Like|Love|Care|Haha|Wow|Sad|Angry|Celebrate|Support|Insightful|Funny|Comment|Reply|Share|Repost|Retweet|Send|Save|Bookmark))+\b/gi,
+  /عرض\s+(?:جميع|كل|المزيد\s+من|بقية)?\s*(?:التعليقات|الردود|التفاعلات)(?:\s*\(\s*[\d.,\u0660-\u0669]+\s*\))?/gu,
+  /(?:إظهار|اظهار|تحميل)\s+(?:المزيد\s+من\s+)?(?:التعليقات|الردود)/gu,
+  /تسجيل\s+الدخول\s+(?:إلى|الى|أو\s+إنشاء\s+حساب|للمتابعة)[^\n.]*\.?/gu,
+  /سجّ?ل\s+الدخول[^\n.]*\.?/gu,
+  /شاهد\s+(?:المزيد\s+من\s+)?(?:المنشورات|الصور|مقاطع\s+الفيديو)[^\n.]*(?:على\s+(?:فيسبوك|إنستغرام|انستغرام))?\.?/gu,
+  /(?:اكتب|أضف|اضف|اترك)\s+(?:تعليق(?:اً|ًا|ا)?|رد(?:اً|ًا|ا)?)\.{0,3}/gu,
+  /(?:الأكثر\s+ملاءمة|الاكثر\s+ملاءمة|الأحدث\s+أولاً|جميع\s+التعليقات|أبرز\s+التعليقات|كل\s+التفاعلات\s*:?|جميع\s+التفاعلات\s*:?|أبرز\s+المعجبين|معجب\s+نشط)/gu,
+  /(?:أعجبني|اعجبني|أحببته|أدعمه|أضحكني|أدهشني|أحزنني|أغضبني|لايك|إعجاب|اعجاب|تفاعل|تعليق|مشاركة|رد|إرسال|حفظ|(?:إعادة|اعادة)\s+نشر)(?:\s*[·•|/،,\-–—]?\s*(?:أعجبني|اعجبني|أحببته|أدعمه|أضحكني|أدهشني|أحزنني|أغضبني|لايك|إعجاب|اعجاب|تفاعل|تعليق|مشاركة|رد|إرسال|حفظ|(?:إعادة|اعادة)\s+نشر))+/gu,
+];
+
+const STANDALONE_UI_LINE_RE =
+  /^(?:Like|Comment|Share|Reply|Repost|Retweet|Send|Save|Bookmark|Author|Top\s+fan|Follow|Following|Subscribe|Subscribed|See\s+more|See\s+less|Read\s+more|Translate|See\s+translation|Most\s+relevant|All\s+reactions|Comments?|Reactions?|Likes?|Shares?|Views?|Replies?|أعجبني|اعجبني|لايك|لايكات|إعجاب|اعجاب|إعجابات|اعجابات|تفاعل|تفاعلات|تعليق|تعليقات|مشاركة|مشاركات|مشاهدة|مشاهدات|رد|ردود|إرسال|حفظ|متابعة|يتابع|اشتراك|المؤلف|الكاتب|عرض\s+المزيد|عرض\s+أقل|عرض\s+الترجمة|الأكثر\s+ملاءمة|كل\s+التفاعلات|أبرز\s+المعجبين)\s*[:：·•|]?\s*$/iu;
+
+const COMMENT_SECTION_BOUNDARY_RE =
+  /^(?:عرض\s+(?:جميع|كل|المزيد\s+من)\s+التعليقات|جميع\s+التعليقات|أبرز\s+التعليقات|الأكثر\s+ملاءمة|اترك\s+تعليق|أضف\s+تعليق|اكتب\s+تعليق|View\s+(?:all\s+)?(?:[\d.,\u0660-\u0669]+\s+)?(?:more\s+)?comments?|All\s+comments|Most\s+relevant|Top\s+comments|Comments?\s*\(\s*[\d.,\u0660-\u0669]+\s*\)|Leave\s+a\s+(?:comment|reply)|Write\s+a\s+comment)/iu;
+
+const COMMENT_ROW_RE =
+  /(?:[·•|]\s*(?:\d+\s*[smhdwy]|just\s+now|yesterday|منذ\s+[^\n·•|]{1,20})\s*[·•|]\s*(?:Like|Reply|أعجبني|رد)|(?:^|\s)(?:Like|أعجبني)\s*[·•|]\s*(?:Reply|رد)(?:\s*[·•|]\s*(?:Share|مشاركة))?\s*$)/iu;
+
+const NOISE_TAG_RE =
+  /^(?:likes?|reactions?|comments?|shares?|views?|reposts?|retweets?|replies?|followers?|following|subscribers?|bookmarks?|saves?|إعجاب|اعجاب|إعجابات|اعجابات|لايك|لايكات|تفاعل|تفاعلات|تعليق|تعليقات|مشاهدة|مشاهدات|متابعين|متابعون)$/i;
 
 const PLATFORM_LABELS: Record<ContentPlatform, { ar: string; en: string }> = {
   facebook: { ar: 'فيسبوك', en: 'Facebook' },
@@ -380,45 +498,201 @@ export function detectSocialPlatform(rawUrl: string): ContentPlatform {
   return 'website';
 }
 
-export function sanitizeSocialCaption(raw: string): string {
+function stripInlineEngagementNoise(segment: string): string {
+  let out = segment.trim();
+  if (!out) return '';
+  if (IG_PROFILE_BOILERPLATE_RE.test(out)) return '';
+  if (STANDALONE_UI_LINE_RE.test(out)) return '';
+  if (COMMENT_ROW_RE.test(out)) return '';
+
+  out = out.replace(PAREN_ENGAGEMENT_RE, ' ');
+
+  for (const re of SOCIAL_UI_CHROME_PATTERNS) {
+    out = out.replace(re, ' ');
+  }
+
+  out = out
+    .replace(LEADING_ENGAGEMENT_RE, ' ')
+    .replace(TRAILING_ENGAGEMENT_RE, ' ')
+    .replace(INLINE_ENGAGEMENT_RE, ' ');
+
+  out = out
+    .replace(/^[\s·•|,\-–—:؛،/\\]+/, '')
+    .replace(/[\s·•|,\-–—:؛،/\\]+$/, '')
+    .replace(/\s*[·•|]\s*(?:[·•|]\s*)+/g, ' · ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+
+  if (!out || STANDALONE_UI_LINE_RE.test(out)) return '';
+  return out;
+}
+
+function cleanSingleSocialLine(line: string): string {
+  let working = line.trim();
+  if (!working) return '';
+  if (IG_PROFILE_BOILERPLATE_RE.test(working)) return '';
+  if (STANDALONE_UI_LINE_RE.test(working)) return '';
+  if (COMMENT_ROW_RE.test(working)) return '';
+
+  working = working
+    .replace(IG_PREFIX_RE, '')
+    .replace(TIKTOK_PREFIX_RE, '')
+    .replace(/^[^\n:]{1,80}\s+on\s+(?:Instagram|Facebook|LinkedIn|X|Twitter|TikTok)\s*:\s*/i, '')
+    .replace(/^[^\n:]{1,80}\s+على\s+(?:فيسبوك|إنستغرام|انستغرام|انستقرام|لينكدإن|لينكدان|تيك\s*توك|إكس|تويتر)\s*:\s*/u, '')
+    .trim();
+
+  if (!working) return '';
+
+  if (working.includes('|')) {
+    const keptSegments = working
+      .split('|')
+      .map((seg) => stripInlineEngagementNoise(seg))
+      .filter((seg) => seg.length > 0 && !isLoginWallText(seg));
+    working = keptSegments.join(' | ').trim();
+  } else {
+    working = stripInlineEngagementNoise(working);
+  }
+
+  if (working.includes('·') || working.includes('•')) {
+    const keptSub = working
+      .split(/\s*[·•]\s*/)
+      .map((sub) => stripInlineEngagementNoise(sub))
+      .filter((sub) => sub.length > 0 && !isLoginWallText(sub));
+    working = keptSub.join(' · ').trim();
+  }
+
+  return working;
+}
+
+export function isEngagementOrCommentNoise(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  if (COMMENT_SECTION_BOUNDARY_RE.test(trimmed)) return true;
+  if (COMMENT_ROW_RE.test(trimmed)) return true;
+  if (STANDALONE_UI_LINE_RE.test(trimmed)) return true;
+  if (IG_PROFILE_BOILERPLATE_RE.test(trimmed)) return true;
+  return cleanSingleSocialLine(trimmed).length === 0;
+}
+
+export function cleanSocialEngagementNoise(raw: string): string {
   if (typeof raw !== 'string') return '';
-  let text = raw.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+  let text = raw
+    .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/\r\n?/g, '\n')
+    .trim();
   if (!text) return '';
+
+  const unwrapQuotes = (input: string, hadPrefix: boolean): string => {
+    let t = input.trim();
+    let unwrappedPair = false;
+    for (const [open, close] of OUTER_QUOTE_PAIRS) {
+      if (t.length >= 2 && t.startsWith(open) && t.endsWith(close)) {
+        t = t.slice(open.length, t.length - close.length).trim();
+        unwrappedPair = true;
+        break;
+      }
+    }
+    if (!unwrappedPair) {
+      for (const [open, close] of OUTER_QUOTE_PAIRS) {
+        if (t.startsWith(open) && (hadPrefix || !t.slice(open.length).includes(close))) {
+          t = t.slice(open.length).trim();
+          break;
+        }
+      }
+      for (const [open, close] of OUTER_QUOTE_PAIRS) {
+        if (hadPrefix && t.endsWith(close) && !t.slice(0, -close.length).includes(open)) {
+          t = t.slice(0, -close.length).trim();
+          break;
+        }
+      }
+    }
+    return t;
+  };
 
   const beforePrefixStrip = text;
   text = text
-    .replace(
-      /^\d[\d,.]*\s+likes?,\s+\d[\d,.]*\s+comments?\s*[-–—]\s*[^\n:]+?\s+on\s+[A-Za-z]+\s+\d{1,2},\s+\d{4}\s*:?\s*/i,
-      '',
-    )
-    .replace(/^[^\n:]{1,60}\s+on\s+(?:Instagram|Facebook|LinkedIn|X|TikTok)\s*:\s*/i, '')
+    .replace(IG_PREFIX_RE, '')
+    .replace(TIKTOK_PREFIX_RE, '')
+    .replace(/^[^\n:]{1,80}\s+on\s+(?:Instagram|Facebook|LinkedIn|X|Twitter|TikTok)\s*:\s*/i, '')
+    .replace(/^[^\n:]{1,80}\s+على\s+(?:فيسبوك|إنستغرام|انستغرام|انستقرام|لينكدإن|لينكدان|تيك\s*توك|إكس|تويتر)\s*:\s*/u, '')
     .trim();
 
   const hadScrapePrefix = text !== beforePrefixStrip;
-  let unwrappedPair = false;
-  for (const [open, close] of OUTER_QUOTE_PAIRS) {
-    if (text.length >= 2 && text.startsWith(open) && text.endsWith(close)) {
-      text = text.slice(open.length, text.length - close.length).trim();
-      unwrappedPair = true;
+  text = unwrapQuotes(text, hadScrapePrefix);
+
+  const rawLines = text.split('\n');
+  const cleanLines: string[] = [];
+  for (const rawLine of rawLines) {
+    const trimmedLine = rawLine.trim();
+    if (!trimmedLine) {
+      if (cleanLines.length > 0 && cleanLines[cleanLines.length - 1] !== '') {
+        cleanLines.push('');
+      }
+      continue;
+    }
+    if (cleanLines.some((l) => l.length > 0) && COMMENT_SECTION_BOUNDARY_RE.test(trimmedLine)) {
       break;
     }
+    const cleanedLine = cleanSingleSocialLine(trimmedLine);
+    if (!cleanedLine) continue;
+    cleanLines.push(cleanedLine);
   }
 
-  if (!unwrappedPair) {
-    for (const [open, close] of OUTER_QUOTE_PAIRS) {
-      if (text.startsWith(open) && (hadScrapePrefix || !text.slice(open.length).includes(close))) {
-        text = text.slice(open.length).trim();
-        break;
-      }
-    }
-    for (const [open, close] of OUTER_QUOTE_PAIRS) {
-      if (hadScrapePrefix && text.endsWith(close) && !text.slice(0, -close.length).includes(open)) {
-        text = text.slice(0, -close.length).trim();
-        break;
-      }
-    }
+  let result = cleanLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  if (!result) return '';
+
+  const afterUnwrap = unwrapQuotes(result, true);
+  if (afterUnwrap !== result) {
+    result = afterUnwrap
+      .split('\n')
+      .map((l) => (l.trim() ? cleanSingleSocialLine(l) : ''))
+      .filter((l, idx, arr) => l.length > 0 || (idx > 0 && arr[idx - 1].length > 0))
+      .join('\n')
+      .trim();
   }
-  return text;
+
+  return result;
+}
+
+export function sanitizeSocialCaption(raw: string): string {
+  return cleanSocialEngagementNoise(raw);
+}
+
+function sanitizeFieldText(raw: string | null | undefined): string {
+  if (typeof raw !== 'string') return '';
+  const cleaned = cleanSocialEngagementNoise(raw);
+  return cleaned && !isLoginWallText(cleaned) ? cleaned : '';
+}
+
+function sanitizeExtractedPost(raw: ExtractedSocialPost): ExtractedSocialPost {
+  const title = sanitizeFieldText(raw.title);
+  const titleAr = sanitizeFieldText(raw.titleAr);
+  const titleEn = sanitizeFieldText(raw.titleEn);
+  const summary = sanitizeFieldText(raw.summary);
+  const summaryAr = sanitizeFieldText(raw.summaryAr);
+  const summaryEn = sanitizeFieldText(raw.summaryEn);
+  const body = sanitizeFieldText(raw.body);
+  const bodyAr = sanitizeFieldText(raw.bodyAr);
+  const bodyEn = sanitizeFieldText(raw.bodyEn);
+  const cleanAuthor = sanitizeFieldText(raw.author);
+  const cleanTags = (Array.isArray(raw.tags) ? raw.tags : [])
+    .map((t) => (typeof t === 'string' ? t.replace(/^#+/, '').trim() : ''))
+    .filter((t) => t.length >= 2 && !NOISE_TAG_RE.test(t) && !isEngagementOrCommentNoise(t));
+
+  return {
+    ...raw,
+    title: title || titleAr || titleEn,
+    titleAr,
+    titleEn,
+    summary: summary || summaryAr || summaryEn,
+    summaryAr,
+    summaryEn,
+    body: body || bodyAr || bodyEn,
+    bodyAr,
+    bodyEn,
+    author: cleanAuthor || null,
+    tags: cleanTags,
+  };
 }
 
 function cleanEditorialHeadline(raw: string): string {
@@ -497,6 +771,7 @@ function extractHashtags(texts: Array<string | null | undefined>): string[] {
     for (const m of matches) {
       const cleaned = (m[1] ?? '').trim();
       if (!cleaned) continue;
+      if (NOISE_TAG_RE.test(cleaned) || isEngagementOrCommentNoise(cleaned)) continue;
       const key = cleaned.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
@@ -626,7 +901,7 @@ async function tryServerExtractApi(url: string): Promise<ExtractedSocialPost | n
     return null;
   }
 
-  return {
+  return sanitizeExtractedPost({
     ok: true,
     platform: data.platform,
     url: data.url || url,
@@ -650,7 +925,7 @@ async function tryServerExtractApi(url: string): Promise<ExtractedSocialPost | n
     partial: Boolean(data.partial),
     warningAr: data.warningAr || null,
     warningEn: data.warningEn || null,
-  };
+  });
 }
 
 async function tryBrowserCorsFallback(parsedUrl: URL, platform: ContentPlatform): Promise<ExtractedSocialPost> {
@@ -681,16 +956,19 @@ async function tryBrowserCorsFallback(parsedUrl: URL, platform: ContentPlatform)
     );
 
     if (noembed && !noembed.error && noembed.title) {
-      title = sanitizeSocialCaption(noembed.title);
-      summary = title;
-      body = title;
-      author = noembed.author_name?.trim() || null;
-      imageUrl =
-        mediaHints.thumbnailUrl ||
-        sanitizeMediaUrl(noembed.thumbnail_url, { allowRelative: false }) ||
-        imageUrl;
-      canonicalUrl = mediaHints.videoUrl || noembed.url || normalizedUrl;
-      method = 'browser-oembed';
+      const cleanedNoembedTitle = sanitizeFieldText(noembed.title);
+      if (cleanedNoembedTitle) {
+        title = cleanedNoembedTitle;
+        summary = title;
+        body = title;
+        author = sanitizeFieldText(noembed.author_name) || null;
+        imageUrl =
+          mediaHints.thumbnailUrl ||
+          sanitizeMediaUrl(noembed.thumbnail_url, { allowRelative: false }) ||
+          imageUrl;
+        canonicalUrl = mediaHints.videoUrl || noembed.url || normalizedUrl;
+        method = 'browser-oembed';
+      }
     }
   }
 
@@ -715,13 +993,13 @@ async function tryBrowserCorsFallback(parsedUrl: URL, platform: ContentPlatform)
 
     const d = microlink?.data;
     if (d) {
-      const mTitle = d.title ? sanitizeSocialCaption(d.title) : '';
-      const mDesc = d.description ? sanitizeSocialCaption(d.description) : '';
-      if (!title && mTitle && !isLoginWallText(mTitle)) {
+      const mTitle = sanitizeFieldText(d.title);
+      const mDesc = sanitizeFieldText(d.description);
+      if (!title && mTitle) {
         title = mTitle;
         method = 'browser-microlink';
       }
-      if (!summary && mDesc && !isLoginWallText(mDesc)) {
+      if (!summary && mDesc) {
         summary = mDesc;
         body = mDesc;
         if (method === 'url-fallback') method = 'browser-microlink';
@@ -730,7 +1008,7 @@ async function tryBrowserCorsFallback(parsedUrl: URL, platform: ContentPlatform)
         imageUrl = sanitizeMediaUrl(d.image.url, { allowRelative: false });
       }
       if (!author && (d.author || d.publisher)) {
-        author = (d.author || d.publisher || '').trim() || null;
+        author = sanitizeFieldText(d.author || d.publisher) || null;
       }
       if (!publishedAt && d.date) {
         publishedAt = normalizeIsoDate(d.date);
@@ -963,6 +1241,7 @@ function buildSmartTags(
     const cleaned = candidate.replace(/^#+/, '').replace(/\s+/g, ' ').trim();
     if (!cleaned || cleaned.length < 2 || cleaned.length > 36) return;
     if (/^https?:/i.test(cleaned)) return;
+    if (NOISE_TAG_RE.test(cleaned) || isEngagementOrCommentNoise(cleaned)) return;
     const key = cleaned.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
@@ -982,7 +1261,8 @@ function extractDistinctSourceParagraphs(raw: ExtractedSocialPost, cleanedTitle:
   const sourceBlocks = [raw.bodyAr, raw.bodyEn, raw.body, raw.summaryAr, raw.summaryEn, raw.summary]
     .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
     .flatMap((block) => stripUrlsAndNoisyHashtags(block).split(/\n+/))
-    .map((p) => p.replace(/\s+/g, ' ').trim())
+    .filter((p) => !isEngagementOrCommentNoise(p))
+    .map((p) => cleanSocialEngagementNoise(p).replace(/\s+/g, ' ').trim())
     .filter((p) => p.length >= 28 && !isLoginWallText(p) && !isNearDuplicate(p, cleanedTitle));
 
   const unique: string[] = [];
@@ -1004,9 +1284,10 @@ function extractReadableHost(rawUrl: string): string {
 // ============================================================================
 
 export function buildSmartDeterministicEditorialPost(
-  raw: ExtractedSocialPost,
+  rawInput: ExtractedSocialPost,
   options: { tone?: EditorialTone; programs?: ProgramItem[] } = {},
 ): CraftedSmartPost {
+  const raw = sanitizeExtractedPost(rawInput);
   const tone: EditorialTone = options.tone ?? 'institutional';
   const topic = detectTopicProfile(raw);
   const { suggestedType, suggestedCategory } = classifyTypeAndCategory(raw, topic);
@@ -1257,25 +1538,25 @@ function enforceEditorialInvariants(
   post: CraftedSmartPost,
   topic: TopicProfile,
 ): CraftedSmartPost {
-  const titleAr = post.titleAr.trim() || `تغطية ومستجدات حول ${topic.topicAr} — REFORM`;
-  const titleEn = post.titleEn.trim() || `REFORM Update on ${topic.topicEn}`;
+  const titleAr = cleanSocialEngagementNoise(post.titleAr).trim() || `تغطية ومستجدات حول ${topic.topicAr} — REFORM`;
+  const titleEn = cleanSocialEngagementNoise(post.titleEn).trim() || `REFORM Update on ${topic.topicEn}`;
 
-  let summaryAr = post.summaryAr.trim();
+  let summaryAr = cleanSocialEngagementNoise(post.summaryAr).trim();
   if (!summaryAr || isNearDuplicate(summaryAr, titleAr)) {
     summaryAr = `تقدم هذه المادة قراءة تحريرية موجزة لأبرز محاور ${topic.topicAr} وأبعادها العملية في السياق الفلسطيني. وتنسجم هذه المتابعة مع جهود مؤسسة REFORM الرامية إلى ${topic.focusAr}.`;
   }
 
-  let summaryEn = post.summaryEn.trim();
+  let summaryEn = cleanSocialEngagementNoise(post.summaryEn).trim();
   if (!summaryEn || isNearDuplicate(summaryEn, titleEn)) {
     summaryEn = `This concise editorial brief synthesizes key takeaways on ${topic.topicEn} and their relevance for Palestinian communities. It aligns with REFORM’s ongoing efforts toward ${topic.focusEn}.`;
   }
 
-  let bodyAr = post.bodyAr.trim();
+  let bodyAr = cleanSocialEngagementNoise(post.bodyAr).trim();
   if (!bodyAr || isNearDuplicate(bodyAr, summaryAr) || bodyAr.length <= summaryAr.length + 30) {
     bodyAr = `${summaryAr}\n\nتؤكد هذه المتابعة أهمية إشراك الفاعلين المحليين والشباب والنساء في بلورة حلول عملية ومستدامة تستجيب لأولويات المجتمع الفلسطيني في الضفة الغربية وقطاع غزة.\n\nوتواصل مؤسسة REFORM توثيق هذه التجارب وربطها ببرامجها الاستراتيجية وأوراق السياسات المتاحة عبر موقعها الرسمي، مع إرفاق الرابط الموثق للمصدر الأصلي.`;
   }
 
-  let bodyEn = post.bodyEn.trim();
+  let bodyEn = cleanSocialEngagementNoise(post.bodyEn).trim();
   if (!bodyEn || isNearDuplicate(bodyEn, summaryEn) || bodyEn.length <= summaryEn.length + 30) {
     bodyEn = `${summaryEn}\n\nThese insights highlight the importance of engaging local stakeholders, women, and youth in shaping practical, accountable solutions tailored to Palestinian community priorities across the West Bank and Gaza.\n\nREFORM continues to document and connect these initiatives with its strategic programmes and policy research library, alongside the verified original source link.`;
   }
@@ -1290,10 +1571,13 @@ function enforceEditorialInvariants(
       ? 'news'
       : 'social';
 
+  const filteredInputTags = post.tags.filter(
+    (t) => !NOISE_TAG_RE.test(t.trim()) && !isEngagementOrCommentNoise(t),
+  );
   const safeTags =
-    post.tags.length >= 4
-      ? post.tags.slice(0, 6)
-      : buildSmartTags(post, topic, post.tags);
+    filteredInputTags.length >= 4
+      ? filteredInputTags.slice(0, 6)
+      : buildSmartTags(post, topic, filteredInputTags);
 
   return {
     ...post,
@@ -1364,10 +1648,10 @@ function parseAiEditorialJson(rawReply: string): AiEditorialPayload | null {
 
     const titleAr = cleanEditorialHeadline(str('titleAr'));
     const titleEn = cleanEditorialHeadline(str('titleEn'));
-    const summaryAr = str('summaryAr');
-    const summaryEn = str('summaryEn');
-    const bodyAr = str('bodyAr');
-    const bodyEn = str('bodyEn');
+    const summaryAr = cleanSocialEngagementNoise(str('summaryAr'));
+    const summaryEn = cleanSocialEngagementNoise(str('summaryEn'));
+    const bodyAr = cleanSocialEngagementNoise(str('bodyAr'));
+    const bodyEn = cleanSocialEngagementNoise(str('bodyEn'));
 
     // Require genuine bilingual output with Arabic in AR fields and Latin in EN fields
     if (
@@ -1409,11 +1693,15 @@ function parseAiEditorialJson(rawReply: string): AiEditorialPayload | null {
       bodyEn,
       suggestedType: VALID_CONTENT_TYPES.has(rawType) ? rawType : undefined,
       suggestedCategory: VALID_CATEGORY_SET.has(rawCat) ? rawCat : undefined,
-      tags: strArr('tags'),
-      suggestedAuthorAr: str('suggestedAuthorAr') || undefined,
-      suggestedAuthorEn: str('suggestedAuthorEn') || undefined,
-      editorialHighlightsAr: strArr('editorialHighlightsAr'),
-      editorialHighlightsEn: strArr('editorialHighlightsEn'),
+      tags: strArr('tags').filter((t) => !NOISE_TAG_RE.test(t) && !isEngagementOrCommentNoise(t)),
+      suggestedAuthorAr: cleanSocialEngagementNoise(str('suggestedAuthorAr')) || undefined,
+      suggestedAuthorEn: cleanSocialEngagementNoise(str('suggestedAuthorEn')) || undefined,
+      editorialHighlightsAr: strArr('editorialHighlightsAr')
+        .map((h) => cleanSocialEngagementNoise(h))
+        .filter(Boolean),
+      editorialHighlightsEn: strArr('editorialHighlightsEn')
+        .map((h) => cleanSocialEngagementNoise(h))
+        .filter(Boolean),
     };
   } catch {
     return null;
@@ -1438,26 +1726,28 @@ async function tryAiEditorialRewrite(
     'Your job: transform extracted link metadata into an ORIGINAL, polished, accurate, publication-ready bilingual post in BOTH Arabic and English.',
     'STRICT RULES:',
     '1) NEVER copy-paste raw captions, raw titles, or scraped text verbatim. Rewrite and craft an original editorial post grounded accurately in the source.',
-    `2) Tone: ${toneInstruction}`,
-    '3) titleAr & titleEn: compelling, clean editorial headlines (no raw URLs, no "- YouTube" or trailing hashtag clutter).',
-    '4) summaryAr & summaryEn: distinct 2-sentence executive summaries — NEVER repeat the title verbatim!',
-    '5) bodyAr & bodyEn: 3 well-structured paragraphs separated by \\n\\n (Paragraph 1: news/source context; Paragraph 2: core insights & community significance; Paragraph 3: REFORM institutional framing & invitation).',
-    `6) suggestedType MUST be one of: news, social, campaign, publication.`,
-    `7) suggestedCategory MUST be one of: ${VALID_PUBLISHING_CATEGORIES.join(', ')}.`,
-    '8) tags: 4 to 6 clean relevant tags (without # prefix).',
-    '9) editorialHighlightsAr & editorialHighlightsEn: 3 crisp bullet takeaways in each language.',
-    '10) Return ONLY valid JSON with exact keys: {"titleAr","titleEn","summaryAr","summaryEn","bodyAr","bodyEn","suggestedType","suggestedCategory","tags","suggestedAuthorAr","suggestedAuthorEn","editorialHighlightsAr","editorialHighlightsEn"}. No markdown, no commentary.',
+    '2) NEVER include likes, reactions, comment counts, share counts, view counts, user comments, or social UI chrome (e.g., "likes", "comments", "reactions", "shares", "views", "إعجاب", "تعليق", "تفاعل", "مشاهدة", "لايك") anywhere in the title, summary, body, or tags.',
+    `3) Tone: ${toneInstruction}`,
+    '4) titleAr & titleEn: compelling, clean editorial headlines (no raw URLs, no "- YouTube" or trailing hashtag clutter).',
+    '5) summaryAr & summaryEn: distinct 2-sentence executive summaries — NEVER repeat the title verbatim!',
+    '6) bodyAr & bodyEn: 3 well-structured paragraphs separated by \\n\\n (Paragraph 1: news/source context; Paragraph 2: core insights & community significance; Paragraph 3: REFORM institutional framing & invitation).',
+    `7) suggestedType MUST be one of: news, social, campaign, publication.`,
+    `8) suggestedCategory MUST be one of: ${VALID_PUBLISHING_CATEGORIES.join(', ')}.`,
+    '9) tags: 4 to 6 clean relevant tags (without # prefix).',
+    '10) editorialHighlightsAr & editorialHighlightsEn: 3 crisp bullet takeaways in each language.',
+    '11) Return ONLY valid JSON with exact keys: {"titleAr","titleEn","summaryAr","summaryEn","bodyAr","bodyEn","suggestedType","suggestedCategory","tags","suggestedAuthorAr","suggestedAuthorEn","editorialHighlightsAr","editorialHighlightsEn"}. No markdown, no commentary.',
   ].join('\n');
 
+  const cleanRaw = sanitizeExtractedPost(raw);
   const sourcePayload = JSON.stringify({
-    platform: raw.platform,
-    url: raw.canonicalUrl || raw.url,
-    extractedTitle: raw.title || raw.titleAr || raw.titleEn,
-    extractedSummary: (raw.summary || raw.summaryAr || raw.summaryEn).slice(0, 600),
-    extractedBody: (raw.body || raw.bodyAr || raw.bodyEn).slice(0, 1_400),
-    author: raw.author,
-    publishedAt: raw.publishedAt,
-    existingTags: raw.tags.slice(0, 8),
+    platform: cleanRaw.platform,
+    url: cleanRaw.canonicalUrl || cleanRaw.url,
+    extractedTitle: cleanRaw.title || cleanRaw.titleAr || cleanRaw.titleEn,
+    extractedSummary: (cleanRaw.summary || cleanRaw.summaryAr || cleanRaw.summaryEn).slice(0, 600),
+    extractedBody: (cleanRaw.body || cleanRaw.bodyAr || cleanRaw.bodyEn).slice(0, 1_400),
+    author: cleanRaw.author,
+    publishedAt: cleanRaw.publishedAt,
+    existingTags: cleanRaw.tags.slice(0, 8),
     requestedTone: tone,
   });
 
@@ -1581,9 +1871,11 @@ export async function craftSmartEditorialPost(
   options: CraftEditorialOptions = {},
 ): Promise<CraftedSmartPost> {
   const tone: EditorialTone = options.tone ?? 'institutional';
-  const baseSource = 'rawSource' in raw && (raw as CraftedSmartPost).rawSource
-    ? (raw as CraftedSmartPost).rawSource!
-    : raw;
+  const baseSource = sanitizeExtractedPost(
+    'rawSource' in raw && (raw as CraftedSmartPost).rawSource
+      ? (raw as CraftedSmartPost).rawSource!
+      : raw,
+  );
 
   const deterministicDraft = buildSmartDeterministicEditorialPost(baseSource, {
     tone,
