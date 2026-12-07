@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /ar/portal/
+Disallow: /en/portal/
+Disallow: /portal/
+
+Sitemap: https://reform.ps/sitemap.xml

@@ -1,81 +1,89 @@
-import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Globe } from 'lucide-react';
-import { LOCALE_METADATA, SUPPORTED_LOCALES, useI18n, type Locale } from '@/i18n';
+import { Globe } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { useI18n } from '@/i18n/I18nContext';
+import {
+  getAlternateLocale,
+  LOCALE_METADATA,
+  localizePath as localizeForLocale,
+  stripLocalePrefix,
+  type Locale,
+} from '@/i18n/config';
 
-export function LanguageSwitcher() {
-  const { locale, meta, setLocale, dict } = useI18n();
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement | null>(null);
+export interface LanguageSwitcherProps {
+  compact?: boolean;
+  className?: string;
+}
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
+export function LanguageSwitcher({
+  compact = false,
+  className = '',
+}: LanguageSwitcherProps) {
+  const { locale, setLocale, dict } = useI18n();
+  const location = useLocation();
+  const navigate = useNavigate();
 
-  return (
-    <div ref={ref} className="relative inline-block">
+  const switchToLocale = (target: Locale) => {
+    if (target === locale) return;
+    const cleanPath = stripLocalePrefix(location.pathname);
+    const nextUrl = `${localizeForLocale(cleanPath, target)}${location.search}${location.hash}`;
+    setLocale(target);
+    navigate(nextUrl);
+  };
+
+  if (compact) {
+    const nextLocale = getAlternateLocale(locale);
+    const nextMeta = LOCALE_METADATA[nextLocale];
+    const ariaLabel =
+      locale === 'ar'
+        ? `تغيير اللغة إلى ${nextMeta.nativeName}`
+        : `Switch language to ${nextMeta.nativeName}`;
+
+    return (
       <button
         type="button"
-        onClick={() => setOpen((p) => !p)}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-label={dict.nav.language}
-        data-testid="language-switcher"
-        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 text-xs font-bold text-ink transition hover:border-amber-brand hover:bg-amber-brand-soft/40 cursor-pointer"
+        onClick={() => switchToLocale(nextLocale)}
+        aria-label={ariaLabel}
+        title={ariaLabel}
+        className={`inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 text-xs font-bold text-ink-secondary transition-colors hover:border-brand-border hover:bg-brand-tint hover:text-brand-text ${className}`}
       >
-        <Globe className="h-3.5 w-3.5 text-amber-brand-deep" />
-        <span>{meta.nativeName}</span>
-        <span className="rounded bg-navy-brand-soft px-1.5 py-0.5 text-[10px] font-extrabold text-navy-brand">
-          {meta.shortLabel}
+        <Globe className="h-3.5 w-3.5 text-brand-deep" aria-hidden="true" />
+        <span dir={nextMeta.dir} className="leading-none">
+          {nextMeta.shortLabel}
         </span>
-        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
+    );
+  }
 
-      {open && (
-        <ul
-          role="listbox"
-          className="absolute end-0 top-full z-50 mt-2 w-52 rounded-2xl border border-border-subtle bg-surface p-1.5 shadow-floating"
-        >
-          {SUPPORTED_LOCALES.map((code: Locale) => {
-            const item = LOCALE_METADATA[code];
-            const selected = code === locale;
-            return (
-              <li key={code} role="option" aria-selected={selected}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLocale(code);
-                    setOpen(false);
-                  }}
-                  data-testid={`lang-${code}`}
-                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold transition cursor-pointer ${
-                    selected
-                      ? 'bg-amber-brand-soft text-amber-brand-deep'
-                      : 'text-ink-secondary hover:bg-surface-subtle hover:text-ink'
-                  }`}
-                >
-                  <span className="flex items-center gap-2">
-                    <span className="font-bold">{item.nativeName}</span>
-                    <span className="text-[10px] uppercase text-ink-muted">({item.dir})</span>
-                  </span>
-                  {selected && <Check className="h-3.5 w-3.5 text-amber-brand-deep" />}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+  return (
+    <div
+      role="group"
+      aria-label={dict.nav.language}
+      className={`grid grid-cols-2 gap-1.5 rounded-2xl border border-border-subtle bg-canvas p-1 ${className}`}
+    >
+      {(['ar', 'en'] as const).map((code) => {
+        const meta = LOCALE_METADATA[code];
+        const active = locale === code;
+        return (
+          <button
+            key={code}
+            type="button"
+            dir={meta.dir}
+            aria-pressed={active}
+            onClick={() => switchToLocale(code)}
+            className={`inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl px-3 text-sm font-bold transition-colors ${
+              active
+                ? 'bg-charcoal-brand text-white shadow-xs'
+                : 'text-ink-secondary hover:bg-surface hover:text-ink'
+            }`}
+          >
+            <Globe
+              className={`h-3.5 w-3.5 ${active ? 'text-brand-emblem' : 'text-ink-muted'}`}
+              aria-hidden="true"
+            />
+            <span>{meta.nativeName}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }
